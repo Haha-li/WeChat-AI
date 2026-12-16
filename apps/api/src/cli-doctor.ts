@@ -62,10 +62,10 @@ async function main(): Promise<void> {
     }
   } else {
     warn(
-      "TOOLS_BASE_URL 未配置 — 用户自定义 LLM 与联网搜索不可用（平台 LLM 仍可用）",
+      "TOOLS_BASE_URL 未配置 — 用户自定义 LLM 与网关搜索不可用（平台 LLM 仍可用）",
     );
   }
-  if (cfg.webSearchEnabled && !cfg.toolsBaseUrl) {
+  if (cfg.webSearchEnabled && cfg.webSearchMode === "gateway" && !cfg.toolsBaseUrl) {
     fail("WEB_SEARCH_ENABLED=true 但未配置 TOOLS_BASE_URL");
     exitCode = 1;
   }

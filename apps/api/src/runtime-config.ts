@@ -272,7 +272,7 @@ export class RuntimeConfigManager {
     if (c.memoryFullInjectMax < c.memoryTopK) {
       out.push("全量注入阈值小于 Top-K，Top-K 将永远不会生效");
     }
-    if (c.webSearchEnabled && !c.toolsBaseUrl) {
+    if (c.webSearchEnabled && c.webSearchMode === "gateway" && !c.toolsBaseUrl) {
       out.push("已开启联网搜索但未配置工具网关地址，搜索会直接失败");
     }
     if (c.toolsBaseUrl && !c.toolsApiKey) {

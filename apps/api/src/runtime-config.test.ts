@@ -219,6 +219,17 @@ describe("RuntimeConfigManager", () => {
     assert.equal(applied.length, 0);
   });
 
+  it("switches platform search without requiring a tools gateway", async () => {
+    assert.equal(loadConfig({}).webSearchMode, "gateway");
+    assert.throws(() => loadConfig({ WEB_SEARCH_MODE: "invalid" }), /WEB_SEARCH_MODE/);
+    const r = await mgr.patch({
+      patch: { webSearchMode: "native", webSearchEnabled: true }, actor: "tester",
+    });
+    assert.ok(r.changed.includes("webSearchMode"));
+    assert.equal(cfg.webSearchMode, "native");
+    assert.ok(!mgr.currentWarnings().some((w) => w.includes("工具网关地址")));
+  });
+
   it("mutates the live cfg object in place and reports the diff", async () => {
     const r = await mgr.patch({
       patch: { chatflowMaxSteps: 64, webSearchEnabled: true },

@@ -110,7 +110,7 @@ async function main(): Promise<void> {
     });
   }
 
-  // Platform (admin) LLM: direct. User custom APIs + search: TOOLS gateway only.
+  // Platform (admin) LLM: direct. User custom APIs + gateway search: TOOLS gateway only.
   const llm = LlmClient.forPlatform({
     baseURL: cfg.llmBaseUrl,
     apiKey: cfg.llmApiKey || "missing",
@@ -121,7 +121,7 @@ async function main(): Promise<void> {
   if (!cfg.llmApiKey) {
     console.warn("[warn] LLM_API_KEY not set (platform / admin LLM)");
   }
-  if (cfg.webSearchEnabled && !cfg.toolsBaseUrl) {
+  if (cfg.webSearchEnabled && cfg.webSearchMode === "gateway" && !cfg.toolsBaseUrl) {
     console.warn(
       "[warn] WEB_SEARCH_ENABLED but TOOLS_BASE_URL empty — search will fail until HF tools is configured",
     );
@@ -130,7 +130,7 @@ async function main(): Promise<void> {
     console.log(`[config] tools gateway=${cfg.toolsBaseUrl} (user custom LLM + search)`);
   } else {
     console.log(
-      "[config] TOOLS_BASE_URL not set — user custom LLM APIs and web search unavailable",
+      "[config] TOOLS_BASE_URL not set — user custom LLM APIs and gateway search unavailable",
     );
   }
 
@@ -187,6 +187,9 @@ async function main(): Promise<void> {
       timeToolEnabled: cfg.timeToolEnabled,
       timeToolTimeZone: cfg.timeToolTimeZone,
       webSearchEnabled: cfg.webSearchEnabled,
+      webSearchMode: cfg.webSearchMode,
+      webSearchMaxResults: cfg.webSearchMaxResults,
+      toolsTimeoutMs: cfg.toolsTimeoutMs,
       toolsBaseUrl: cfg.toolsBaseUrl || undefined,
       toolsApiKey: cfg.toolsApiKey || undefined,
       llmProviderSecret: cfg.llmProviderSecret || undefined,
@@ -214,6 +217,9 @@ async function main(): Promise<void> {
     toolsBaseUrl: cfg.toolsBaseUrl || undefined,
     toolsApiKey: cfg.toolsApiKey || undefined,
     webSearchEnabled: cfg.webSearchEnabled,
+    webSearchMode: cfg.webSearchMode,
+    webSearchMaxResults: cfg.webSearchMaxResults,
+    toolsTimeoutMs: cfg.toolsTimeoutMs,
     chatflowHttpAllowHosts: cfg.chatflowHttpAllowlist,
     chatflowMaxSteps: cfg.chatflowMaxSteps,
     chatflowMaxNodes: cfg.chatflowMaxNodes,

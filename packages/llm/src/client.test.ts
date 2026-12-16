@@ -3,6 +3,41 @@ import { describe, it } from "node:test";
 import { LlmClient, formatCurrentTime, loadLlmConfigFromEnv } from "./client.js";
 
 describe("chatWithUsage", () => {
+  it("uses native search only for opted-in turns and preserves image input and usage", async () => {
+    const paths: string[] = [];
+    const client = LlmClient.forPlatform({
+      baseURL: "https://llm.test/v1", apiKey: "test", model: "base",
+      fetchImpl: async (url, init) => {
+        paths.push(String(url));
+        const body = JSON.parse(String(init?.body));
+        if (!String(url).endsWith("/responses")) {
+          return Response.json({ choices: [{ message: { content: "plain" } }] });
+        }
+        assert.deepEqual(body.tools, [{ type: "web_search" }]);
+        assert.equal(body.tool_choice, "auto");
+        assert.equal(body.store, false);
+        assert.equal(body.model, "vision");
+        assert.equal(body.input[0].content, "persona");
+        assert.equal(body.input[1].content[0].type, "input_image");
+        assert.equal(body.input[1].content[0].image_url, "https://img.test/a");
+        return Response.json({
+          model: "vision", usage: { input_tokens: 30, output_tokens: 5 },
+          output: [
+            { type: "web_search_call", status: "completed" },
+            { type: "message", content: [{ type: "output_text", text: "answer" }] },
+          ],
+        });
+      },
+    });
+    const result = await client.chatWithUsage([
+      { role: "system", content: "persona" },
+      { role: "user", content: [{ type: "image_url", image_url: { url: "https://img.test/a" } }] },
+    ], { nativeSearch: true, model: "vision" });
+    assert.deepEqual(result, { text: "answer", promptTokens: 30, completionTokens: 5, totalTokens: 35, model: "vision" });
+    assert.equal(await client.chat([{ role: "user", content: "hello" }]), "plain");
+    assert.deepEqual(paths, ["https://llm.test/v1/responses", "https://llm.test/v1/chat/completions"]);
+  });
+
   it("reserves the final round for text after repeated tool calls", async () => {
     const rounds: boolean[] = [];
     const client = LlmClient.forPlatform({

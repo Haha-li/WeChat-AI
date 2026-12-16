@@ -80,9 +80,10 @@ export interface ChatServiceOptions {
   timeToolTimeZone?: string;
   /**
    * Global web search switch. Persona must also have web_search_enabled.
-   * Search always goes through tools gateway (never main-site DDG).
+   * Custom providers always use the gateway.
    */
   webSearchEnabled?: boolean;
+  webSearchMode?: "gateway" | "native";
   /** Default result count for the web_search tool (default 5) */
   webSearchMaxResults?: number;
   toolsBaseUrl?: string;
@@ -175,12 +176,32 @@ const DEFAULTS: ChatServiceOptions = {
   visionCaptionMaxTokens: 300,
 };
 
+/** Per-turn snapshot: concurrent turns keep their original gateway and limits. */
+export function promptTools(
+  opts: Partial<ChatServiceOptions>,
+  persona: { web_search_enabled?: number },
+  custom = false,
+): ChatCallOptions {
+  const tools: BuiltinToolName[] = [];
+  if (opts.timeToolEnabled !== false) tools.push("get_current_time");
+  const call: ChatCallOptions = { tools, timeZone: opts.timeToolTimeZone || "Asia/Shanghai" };
+  if (!opts.webSearchEnabled || !persona.web_search_enabled) return call;
+  if (!custom && opts.webSearchMode === "native") return { ...call, nativeSearch: true };
+  if (!opts.toolsBaseUrl) return call;
+  const ws = new WebSearchClient({
+    toolsBaseUrl: opts.toolsBaseUrl,
+    toolsApiKey: opts.toolsApiKey || "",
+    timeoutMs: opts.toolsTimeoutMs,
+  });
+  const limit = opts.webSearchMaxResults ?? 5;
+  tools.push("web_search");
+  call.webSearch = (query, max = limit) => ws.searchAsToolResult(query, max);
+  return call;
+}
+
 export class ChatService {
   private opts: ChatServiceOptions;
   private replyFilter: ReplyFilter;
-  private webSearch: WebSearchClient | null = null;
-  /** Identity of the tools config the current webSearch client was built from. */
-  private webSearchKey = "";
   private chatflow: ChatflowEngine;
 
   constructor(
@@ -197,7 +218,6 @@ export class ChatService {
     this.replyFilter = new ReplyFilter(llm, {
       enabled: this.opts.replyFilterEnabled === true,
     });
-    this.syncWebSearch();
     this.chatflow = new ChatflowEngine({
       platformLlm: llm,
       toolsBaseUrl: this.opts.toolsBaseUrl,
@@ -213,33 +233,6 @@ export class ChatService {
   }
 
   /**
-   * Rebuild the search client only when the tools config actually changed.
-   *
-   * Built lazily rather than once in the constructor so that turning
-   * WEB_SEARCH on (or filling in TOOLS_BASE_URL) from the admin panel does not
-   * leave a permanently search-less process behind.
-   */
-  private syncWebSearch(): void {
-    const key =
-      this.opts.webSearchEnabled && this.opts.toolsBaseUrl
-        ? [
-            this.opts.toolsBaseUrl,
-            this.opts.toolsApiKey ?? "",
-            this.opts.toolsTimeoutMs ?? "",
-          ].join("|")
-        : "";
-    if (key === this.webSearchKey) return;
-    this.webSearchKey = key;
-    this.webSearch = key
-      ? new WebSearchClient({
-          toolsBaseUrl: this.opts.toolsBaseUrl!,
-          toolsApiKey: this.opts.toolsApiKey || "",
-          timeoutMs: this.opts.toolsTimeoutMs,
-        })
-      : null;
-  }
-
-  /**
    * Apply admin-editable settings in place (runtime settings reload).
    * Only the keys present in `patch` are touched.
    */
@@ -248,7 +241,6 @@ export class ChatService {
     if ("replyFilterEnabled" in patch) {
       this.replyFilter.setEnabled(this.opts.replyFilterEnabled === true);
     }
-    this.syncWebSearch();
     this.chatflow.applyOptions({
       toolsBaseUrl: this.opts.toolsBaseUrl,
       toolsApiKey: this.opts.toolsApiKey,
@@ -274,29 +266,6 @@ export class ChatService {
     client: LlmClient;
     callOpts: ChatCallOptions;
   }> {
-    const tools: BuiltinToolName[] = [];
-    if (this.opts.timeToolEnabled !== false) {
-      tools.push("get_current_time");
-    }
-    const wantSearch =
-      this.opts.webSearchEnabled === true &&
-      Boolean(params.persona.web_search_enabled) &&
-      this.webSearch;
-    if (wantSearch) {
-      tools.push("web_search");
-    }
-
-    const callOpts: ChatCallOptions = {
-      tools,
-      timeZone: this.opts.timeToolTimeZone || "Asia/Shanghai",
-    };
-    if (wantSearch && this.webSearch) {
-      const ws = this.webSearch;
-      const defaultMax = this.opts.webSearchMaxResults ?? 5;
-      callOpts.webSearch = (query, maxResults) =>
-        ws.searchAsToolResult(query, maxResults ?? defaultMax);
-    }
-
     const secret = this.opts.llmProviderSecret || "";
     let upstream: LlmUpstream | null = null;
     if (secret && params.persona.llm_provider_id) {
@@ -325,10 +294,10 @@ export class ChatService {
         toolsApiKey: this.opts.toolsApiKey,
         upstream,
       });
-      return { client, callOpts };
+      return { client, callOpts: promptTools(this.opts, params.persona, true) };
     }
 
-    return { client: this.llm, callOpts };
+    return { client: this.llm, callOpts: promptTools(this.opts, params.persona) };
   }
 
   /** When filter is on, primary model should not emit send-plan JSON. */
@@ -671,6 +640,10 @@ export class ChatService {
       promptTokens = cf.promptTokens;
       completionTokens = cf.completionTokens;
     } else {
+      const { client: chatClient, callOpts } = await this.resolveChatClient({
+        persona,
+        ownerUserId: bot?.owner_user_id,
+      });
       const messages = buildChatMessages({
         systemPrompt,
         memories: selectedMemories,
@@ -679,14 +652,10 @@ export class ChatService {
         botName,
         multiBubbleJson: this.primaryMultiBubbleJson(),
         stickers,
-        timeToolEnabled: this.opts.timeToolEnabled !== false,
+        timeToolEnabled: !callOpts.nativeSearch && callOpts.tools?.includes("get_current_time"),
         attachments,
       });
 
-      const { client: chatClient, callOpts } = await this.resolveChatClient({
-        persona,
-        ownerUserId: bot?.owner_user_id,
-      });
       // Route the turn to the vision model only when the model actually gets an
       // image; text turns must keep using the persona's normal model.
       const visionModel = this.opts.visionModel?.trim();
@@ -835,12 +804,10 @@ export class ChatService {
     });
 
     const { client: chatClient, callOpts } = await this.resolveChatClient({
-      persona,
+      persona: { ...persona, web_search_enabled: 0 },
       ownerUserId: bot?.owner_user_id,
     });
-    // Proactive: keep tools minimal (no web search spam)
-    callOpts.tools = (callOpts.tools || []).filter((t) => t !== "web_search");
-    callOpts.webSearch = undefined;
+
     const usage = await chatClient.chatWithUsage(messages, callOpts);
 
     const owner = bot?.owner_user_id

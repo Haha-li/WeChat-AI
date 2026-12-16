@@ -1,4 +1,4 @@
-import { LOG_LEVELS, VISION_MODES, type AppConfig } from "./config.js";
+import { LOG_LEVELS, SEARCH_MODES, VISION_MODES, type AppConfig } from "./config.js";
 
 /**
  * Declarative registry of every runtime-editable config field.
@@ -38,6 +38,7 @@ export type RuntimeSettingKey =
   | "stickerMaxBytes"
   // search / tools gateway
   | "webSearchEnabled"
+  | "webSearchMode"
   | "webSearchMaxResults"
   | "toolsBaseUrl"
   | "toolsApiKey"
@@ -479,10 +480,19 @@ export const SETTING_SPECS: SettingSpec[] = [
     hint: "总闸；人设还需各自开启「联网」才会真正检索",
   },
   {
+    key: "webSearchMode",
+    env: "WEB_SEARCH_MODE",
+    group: "search",
+    label: "联网搜索模式",
+    type: "string",
+    options: SEARCH_MODES,
+    hint: "gateway：工具网关（默认）；native：平台 Prompt 人设通过 Responses API 自动搜索。自定义模型和 Chatflow 搜索节点仍需网关。",
+  },
+  {
     key: "webSearchMaxResults",
     env: "WEB_SEARCH_MAX_RESULTS",
     group: "search",
-    label: "默认搜索结果条数",
+    label: "网关默认搜索结果条数",
     type: "int",
     min: 1,
     max: 10,
@@ -494,7 +504,7 @@ export const SETTING_SPECS: SettingSpec[] = [
     group: "search",
     label: "工具网关地址",
     type: "string",
-    hint: "HF tools 服务；用户自定义模型与联网搜索的唯一出站口，留空即关闭这两项能力",
+    hint: "HF tools 服务；用于自定义模型和网关搜索，平台原生搜索不需要",
   },
   {
     key: "toolsApiKey",

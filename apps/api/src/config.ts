@@ -21,6 +21,14 @@ export const LOG_LEVELS = [
 
 export type LogLevel = (typeof LOG_LEVELS)[number];
 
+export const SEARCH_MODES = ["gateway", "native"] as const;
+function searchMode(raw?: string): (typeof SEARCH_MODES)[number] {
+  if (raw === undefined) return "gateway";
+  const mode = SEARCH_MODES.find((v) => v === raw.trim().toLowerCase());
+  if (!mode) throw new Error("WEB_SEARCH_MODE must be gateway or native");
+  return mode;
+}
+
 export const VISION_MODES = ["caption", "direct"] as const;
 export type VisionMode = (typeof VISION_MODES)[number];
 
@@ -77,8 +85,9 @@ export interface AppConfig {
   toolsBaseUrl: string;
   toolsApiKey: string;
   toolsTimeoutMs: number;
-  /** Global switch: allow personas to use web_search via tools gateway */
+  /** Global switch: allow personas to use web search */
   webSearchEnabled: boolean;
+  webSearchMode: (typeof SEARCH_MODES)[number];
   webSearchMaxResults: number;
   /** Encrypt user-stored custom LLM API keys at rest */
   llmProviderSecret: string;
@@ -447,6 +456,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     toolsBaseUrl: (env.TOOLS_BASE_URL ?? "").trim().replace(/\/+$/, ""),
     toolsApiKey: (env.TOOLS_API_KEY ?? "").trim(),
     toolsTimeoutMs: Number(env.TOOLS_TIMEOUT_MS ?? "60000"),
+    webSearchMode: searchMode(env.WEB_SEARCH_MODE),
     webSearchEnabled: env.WEB_SEARCH_ENABLED === "true",
     webSearchMaxResults: Number(env.WEB_SEARCH_MAX_RESULTS ?? "5"),
     llmProviderSecret: (env.LLM_PROVIDER_SECRET ?? "").trim(),

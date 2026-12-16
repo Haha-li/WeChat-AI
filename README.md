@@ -30,7 +30,7 @@ Connects directly to Tencent **iLink**, stores data in **remote Redis**, and aut
 | 入站语音转写（微信自带转写，默认开启） | Inbound voice transcription (WeChat built-in STT, on by default) |
 | 远端 Redis 存储（bot token 与表情包均在 Redis） | Remote Redis storage (bot tokens & stickers in Redis) |
 | OpenAI 兼容 LLM + 按日 Token 统计 | OpenAI-compatible LLM + daily token stats |
-| 用户自定义模型 + 联网搜索（经 HF 工具网关出站，主站不直连用户 API） | User custom models + web search (egress only via HF tools gateway) |
+| 平台原生联网或工具网关搜索；自定义模型仅走网关 | Native Responses API or gateway search; user models always use the gateway |
 | Chatflow：可视化编排（`/chatflow`），人设可选 prompt / chatflow 模式 | Chatflow: visual orchestration (`/chatflow`), personas support prompt / chatflow mode |
 | 多节点同构部署 + Cloudflare Worker 负载均衡 | Multi-node homogeneous deployment + Cloudflare Worker LB |
 | OTA 增量更新（文件差量 + 自动重启） | OTA incremental updates (file diff + auto restart) |
@@ -53,7 +53,8 @@ Browser ──► main domain CF Worker LB ──► Node-1…N (same image, sha
 pnpm install
 cp .env.example .env
 # 必填 Required: REDIS_URL（Upstash 用 rediss://）、LLM_API_KEY（平台）、LINUXDO_* 、LINUXDO_ADMIN_IDS
-# 用户自定义 LLM / 联网搜索：部署 huggingface/wechat-ai-tools，配置 TOOLS_BASE_URL + TOOLS_API_KEY
+# 平台原生联网：WEB_SEARCH_ENABLED=true、WEB_SEARCH_MODE=native，并开启人设联网
+# 用户自定义 LLM / 网关搜索：部署 huggingface/wechat-ai-tools，配置 TOOLS_BASE_URL + TOOLS_API_KEY
 
 pnpm db:seed
 pnpm diag

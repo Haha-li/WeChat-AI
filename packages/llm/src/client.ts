@@ -101,6 +101,8 @@ export interface ChatResult {
 export type BuiltinToolName = "get_current_time" | "web_search";
 
 export interface ChatCallOptions {
+  /** Platform Responses API only; never forward user credentials here. */
+  nativeSearch?: boolean;
   /** Whitelist of built-in tools to expose (empty / omit = no tools) */
   tools?: BuiltinToolName[];
   /** IANA timezone for get_current_time (default Asia/Shanghai) */
@@ -356,6 +358,11 @@ export class LlmClient {
     const upstream =
       opts.upstream === undefined ? this.defaultUpstream : opts.upstream;
 
+    if (opts.nativeSearch) {
+      if (upstream || this.defaultUpstream) throw new Error("Native search requires a platform model");
+      return this.nativeResponse(messages, opts);
+    }
+
     const tools: ChatCompletionTool[] = [];
     if (toolNames.includes("get_current_time")) tools.push(TIME_TOOL);
     if (toolNames.includes("web_search")) tools.push(WEB_SEARCH_TOOL);
@@ -431,6 +438,37 @@ export class LlmClient {
     }
 
     throw new Error("LLM tool loop exceeded max rounds without final text");
+  }
+
+  private async nativeResponse(messages: ChatMessage[], opts: ChatCallOptions): Promise<ChatResult> {
+    const model = opts.model?.trim() || this.model;
+    const input = messages.map(({ role, content }) => {
+      if (role !== "user" || typeof content === "string") {
+        return { role, content: flattenChatContent(content) };
+      }
+      return { role, content: content.map((part) => part.type === "text"
+        ? { type: "input_text", text: part.text }
+        : { type: "input_image", image_url: part.image_url.url, detail: part.image_url.detail || "auto" }) };
+    });
+    // The pinned SDK only types web_search_preview; use its authenticated transport for web_search.
+    const body = {
+      model, input, store: false, stream: false,
+      tools: [{ type: "web_search" }], tool_choice: "auto",
+      max_output_tokens: opts.maxTokens ?? this.maxTokens,
+      ...(opts.tools?.includes("get_current_time")
+        ? { instructions: `Current time: ${formatCurrentTime(opts.timeZone)}` } : {}),
+    };
+    const res = await this.client.post<typeof body, OpenAI.Responses.Response>("/responses", { body });
+    if (res.status && res.status !== "completed") {
+      throw new Error(`Native search ${res.status}: ${res.error?.code || res.incomplete_details?.reason || "no details"}`);
+    }
+    const text = res.output.flatMap((item) => item.type === "message" ? item.content : [])
+      .map((part) => part.type === "output_text" ? part.text : part.refusal)
+      .join("\n").trim();
+    if (!text) throw new Error("Responses API returned empty content");
+    const promptTokens = res.usage?.input_tokens ?? 0;
+    const completionTokens = res.usage?.output_tokens ?? 0;
+    return { text, promptTokens, completionTokens, totalTokens: promptTokens + completionTokens, model: res.model || model };
   }
 
   private async createCompletion(

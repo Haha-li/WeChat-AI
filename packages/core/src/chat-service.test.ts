@@ -13,7 +13,25 @@ import {
   upsertBotAccount,
 } from "@wechat-ai/db";
 import type { LlmClient } from "@wechat-ai/llm";
-import { ChatService } from "./chat-service.js";
+import { ChatService, promptTools } from "./chat-service.js";
+
+describe("promptTools", () => {
+  const enabled = { web_search_enabled: 1 };
+  const native = { webSearchEnabled: true, webSearchMode: "native" } as const;
+  it("requires the global and persona switches but no gateway for native search", () => {
+    assert.equal(promptTools(native, enabled).nativeSearch, true);
+    assert.equal(promptTools(native, {}).nativeSearch, undefined);
+    assert.equal(promptTools({ ...native, webSearchEnabled: false }, enabled).nativeSearch, undefined);
+  });
+  it("retains gateway search by default and for custom providers", () => {
+    const opts = { webSearchEnabled: true, toolsBaseUrl: "https://tools.test" };
+    const custom = promptTools({ ...opts, ...native }, enabled, true);
+    assert.equal(custom.nativeSearch, undefined);
+    assert.equal(typeof custom.webSearch, "function");
+    assert.ok(promptTools(opts, enabled).tools?.includes("web_search"));
+    assert.equal(promptTools({ ...opts, ...native }, enabled).webSearch, undefined);
+  });
+});
 
 const redisUrl = process.env.REDIS_URL ?? "redis://127.0.0.1:6379";
 

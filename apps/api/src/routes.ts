@@ -565,7 +565,7 @@ export async function registerRoutes(
     ]);
     // Required only when the deployment actually depends on tools
     const toolsRequired =
-      Boolean(ctx.cfg.toolsBaseUrl) && ctx.cfg.webSearchEnabled;
+      Boolean(ctx.cfg.toolsBaseUrl) && ctx.cfg.webSearchEnabled && ctx.cfg.webSearchMode === "gateway";
     const ok = redisOk && (!toolsRequired || tools?.ok === true);
     const body = {
       ok,

@@ -17,6 +17,7 @@ import {
   userCanUsePersona,
 } from "@wechat-ai/db";
 import type { LlmClient } from "@wechat-ai/llm";
+import { promptTools } from "./chat-service.js";
 import { buildChatMessages } from "./prompt.js";
 import { ChatflowEngine } from "./chatflow/engine.js";
 import {
@@ -49,6 +50,7 @@ export interface TryChatServiceOptions {
   /** Wall clock for one tools-gateway search call */
   toolsTimeoutMs?: number;
   webSearchEnabled?: boolean;
+  webSearchMode?: "gateway" | "native";
   /** Default result count for chatflow search nodes (default 5) */
   webSearchMaxResults?: number;
   chatflowHttpAllowHosts?: string[];
@@ -335,6 +337,7 @@ export class TryChatService {
         throw new TryChatError("llm", `Chatflow 执行失败：${msg}`);
       }
     } else {
+      const callOpts = promptTools(this.opts, persona);
       const messages = buildChatMessages({
         systemPrompt,
         memories: [],
@@ -343,15 +346,11 @@ export class TryChatService {
         botName: session.botName,
         multiBubbleJson: this.primaryMultiBubbleJson(),
         stickers: [],
-        timeToolEnabled: this.opts.timeToolEnabled !== false,
+        timeToolEnabled: !callOpts.nativeSearch && callOpts.tools?.includes("get_current_time"),
       });
 
       try {
-        usage = await this.llm.chatWithUsage(messages, {
-          tools:
-            this.opts.timeToolEnabled !== false ? ["get_current_time"] : [],
-          timeZone: this.opts.timeToolTimeZone || "Asia/Shanghai",
-        });
+        usage = await this.llm.chatWithUsage(messages, callOpts);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         throw new TryChatError("llm", `模型调用失败：${msg}`);
