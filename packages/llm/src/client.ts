@@ -16,6 +16,7 @@ export interface LlmUpstream {
 }
 
 export interface LlmConfig {
+  httpAgent?: ClientOptions["httpAgent"];
   /**
    * When toolsGateway is set, chat goes to tools /v1/chat/completions.
    * Otherwise baseURL is the real OpenAI-compatible platform endpoint.
@@ -242,7 +243,30 @@ function toApiMessage(m: ChatMessage): ChatCompletionMessageParam {
   };
 }
 
+// Never forward administrator credentials through an upstream redirect.
+class PlatformApi extends OpenAI {
+  override fetchWithTimeout(...args: Parameters<OpenAI["fetchWithTimeout"]>) {
+    args[1] = { ...args[1], redirect: "error" };
+    return super.fetchWithTimeout(...args);
+  }
+}
+
 export class LlmClient {
+  private active?: LlmClient;
+
+  /** Atomic switch for future turns. In-flight tool loops retain their original client. */
+  usePlatform(next: LlmClient): void {
+    if (next === this || next.active || next.defaultUpstream || this.defaultUpstream) {
+      throw new Error("Expected an independent platform client");
+    }
+    this.active = next;
+  }
+
+  async listModels(): Promise<string[]> {
+    if (this.active) return this.active.listModels();
+    const page = await this.client.models.list();
+    return page.data.map((item) => item.id).filter((id) => typeof id === "string" && !!id).sort();
+  }
   private client: OpenAI;
   private model: string;
   private temperature: number;
@@ -265,7 +289,8 @@ export class LlmClient {
 
     // Platform mode: SDK baseURL = real provider (admin LLM).
     // User custom path ignores this client and uses createViaToolsGateway + upstream.
-    this.client = new OpenAI({
+    this.client = new PlatformApi({
+      httpAgent: cfg.httpAgent,
       apiKey: cfg.apiKey,
       baseURL: normalizeBaseUrl(cfg.baseURL),
       // Bounded per attempt; one retry only. A hung upstream must not pin a
@@ -352,6 +377,7 @@ export class LlmClient {
     messages: ChatMessage[],
     opts: ChatCallOptions = {},
   ): Promise<ChatResult> {
+    if (this.active) return this.active.chatWithUsage(messages, opts);
     const toolNames = opts.tools?.length ? opts.tools : [];
     const timeZone = opts.timeZone?.trim() || "Asia/Shanghai";
     const maxRounds = Math.max(0, opts.maxToolRounds ?? 2);

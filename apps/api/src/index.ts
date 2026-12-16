@@ -5,7 +5,7 @@ import Fastify from "fastify";
 import compress from "@fastify/compress";
 import { ChatService, TryChatService } from "@wechat-ai/core";
 import { openDatabase, seedPersonas, setRedisCommandHook } from "@wechat-ai/db";
-import { LlmClient } from "@wechat-ai/llm";
+import { PlatformModel } from "./platform-model.js";
 import { BotLoginSessionManager } from "./bot-login-sessions.js";
 import {
   CC_HTML_APP,
@@ -24,7 +24,7 @@ import {
   buildFastifyOptions,
   registerRequestLogging,
 } from "./server-options.js";
-import { RuntimeConfigManager } from "./runtime-config.js";
+import { RuntimeConfigManager, RUNTIME_SETTINGS_REFRESH_MS } from "./runtime-config.js";
 import {
   applyRuntimeConfigToServices,
   type RuntimeConfigTargets,
@@ -111,13 +111,9 @@ async function main(): Promise<void> {
   }
 
   // Platform (admin) LLM: direct. User custom APIs + gateway search: TOOLS gateway only.
-  const llm = LlmClient.forPlatform({
-    baseURL: cfg.llmBaseUrl,
-    apiKey: cfg.llmApiKey || "missing",
-    model: cfg.llmModel,
-    toolsBaseUrl: cfg.toolsBaseUrl || undefined,
-    toolsApiKey: cfg.toolsApiKey || undefined,
-  });
+  const platform = new PlatformModel(db, cfg);
+  await platform.refresh();
+  const llm = platform.client;
   if (!cfg.llmApiKey) {
     console.warn("[warn] LLM_API_KEY not set (platform / admin LLM)");
   }
@@ -143,14 +139,7 @@ async function main(): Promise<void> {
    * Base/key default to the platform LLM's, which covers providers that host a
    * vision model alongside the chat model.
    */
-  const visionLlm = cfg.visionEnabled
-    ? LlmClient.forPlatform({
-        baseURL: cfg.visionBaseUrl || cfg.llmBaseUrl,
-        apiKey: cfg.visionApiKey || cfg.llmApiKey || "missing",
-        model: cfg.visionModel || cfg.llmModel,
-        maxTokens: cfg.visionCaptionMaxTokens,
-      })
-    : null;
+  const visionLlm = platform.vision;
   if (cfg.visionEnabled) {
     if (!cfg.visionModel) {
       console.warn(
@@ -297,6 +286,10 @@ async function main(): Promise<void> {
 
   runtimeTargets = { chat, tryChat, worker, activityBus };
   settings.start();
+  const modelPoll = setInterval(() => {
+    void platform.refresh().catch(() => console.error("[platform] refresh failed; keeping last model"));
+  }, RUNTIME_SETTINGS_REFRESH_MS);
+  modelPoll.unref();
 
   const loginSessions = new BotLoginSessionManager(db, worker);
   // Stickers / OTA blob upload as JSON base64 (~4/3 raw); allow up to ~12MB payload
@@ -337,6 +330,7 @@ async function main(): Promise<void> {
     cfg,
     activityBus,
     settings,
+    platform,
   });
 
   const publicDir = path.join(__dirname, "../public");
@@ -488,6 +482,7 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     settings.stop();
+    clearInterval(modelPoll);
     // Await the fleet deregistration so peers re-claim this node's bots
     // immediately instead of waiting out the lease TTL.
     await worker.stopAsync().catch(() => undefined);

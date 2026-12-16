@@ -18,6 +18,7 @@ export const K = {
   inviteSettings: "wa:settings:invites",
   /** Admin-editable runtime config overrides on top of env (JSON) */
   runtimeSettings: "wa:settings:runtime",
+  platformModel: "wa:settings:platform-model",
   /** Short lock serializing the read-modify-write of runtimeSettings */
   runtimeSettingsLock: "wa:settings:runtime:lock",
 

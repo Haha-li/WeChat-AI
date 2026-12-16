@@ -208,6 +208,7 @@ import { qrSvg } from "./qrcode.js";
 import { canBootstrapFirstAdmin } from "./auth-bootstrap.js";
 import { resolveClientIp } from "./client-ip.js";
 import { RateLimiter } from "./rate-limit.js";
+import { ModelInputError, type PlatformModel } from "./platform-model.js";
 import { RuntimeSettingsUnavailableError } from "./runtime-config.js";
 
 
@@ -221,6 +222,7 @@ export interface RouteContext {
   /** Admin live activity stream (optional when DATA_STREAM_ENABLED=false) */
   activityBus?: import("./activity-stream.js").ActivityBus | null;
   /** Redis-backed runtime config overrides (env supplies the defaults) */
+  platform?: PlatformModel;
   settings?: import("./runtime-config.js").RuntimeConfigManager | null;
 }
 
@@ -3695,6 +3697,32 @@ export async function registerRoutes(
   // ── Runtime config (super-admin-only env overrides, stored in Redis) ──
   // Read included: the payload names every tuning knob and which ones are
   // overridden, and this surface can disable the worker fleet-wide.
+  app.post<{ Body: { action?: string; version?: string } }>(
+    "/api/v1/admin/settings/platform", { bodyLimit: 8192 }, async (req, reply) => {
+      const admin = await requireSuperAdmin(req, reply, ctx);
+      if (!admin) return;
+      const platform = ctx.platform;
+      if (!platform) return reply.code(503).send({ error: "平台模型管理未初始化" });
+      const action = req.body?.action;
+      try {
+        if (action === "models" || action === "test") {
+          return await platform.probe(req.body, action === "models");
+        }
+        if (action === "save") await platform.save(req.body);
+        else if (action === "reset") await platform.reset(req.body.version);
+        else return reply.code(400).send({ error: "未知模型操作" });
+        await writeAudit(ctx.db, "platform_model_updated", admin.id, { action });
+        return platform.view();
+      } catch (err) {
+        if (err instanceof ModelInputError) return reply.code(400).send({ error: err.message });
+        const status = err instanceof Error && "status" in err && typeof err.status === "number" ? err.status : null;
+        const message = action === "models" || action === "test"
+          ? "请求模型接口失败，请检查地址、密钥和模型支持情况" : "写入模型配置失败，请刷新确认";
+        return reply.code(502).send({ error: status ? message + " (HTTP " + status + ")" : message });
+      }
+    },
+  );
+
   app.get("/api/v1/admin/settings/runtime", async (req, reply) => {
     const admin = await requireSuperAdmin(req, reply, ctx);
     if (!admin) return;
@@ -3705,6 +3733,7 @@ export async function registerRoutes(
     }
     return {
       ...ctx.settings.view(),
+      platform: ctx.platform?.view(),
       warnings: ctx.settings.currentWarnings(),
       canEdit: true,
     };

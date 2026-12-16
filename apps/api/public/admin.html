@@ -4610,6 +4610,26 @@
         </p>
         <p class="page-meta" id="settingsMeta">—</p>
 
+        <div class="panel" id="platformPanel" hidden>
+          <div class="panel-head">
+            <h3>平台默认模型</h3>
+            <span class="muted" id="platformCurrent"></span>
+          </div>
+          <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr))">
+            <label>API 地址<input id="platformUrl" type="url" placeholder="https://api.openai.com/v1" autocomplete="off" /></label>
+            <label>API Key<input id="platformKey" type="password" autocomplete="new-password" /></label>
+            <label>默认模型<input id="platformName" placeholder="输入模型 ID 或从列表选择" autocomplete="off" /></label>
+            <label>可用模型<select id="platformModels"><option value="">请先获取模型列表</option></select></label>
+          </div>
+          <p class="muted" style="margin:10px 0;font-size:12px" id="platformStatus" role="status"></p>
+          <div class="row-actions" style="flex-wrap:wrap">
+            <button type="button" class="btn btn-ghost btn-sm" data-platform="models">获取模型列表</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-platform="test">测试连接</button>
+            <button type="button" class="btn btn-primary btn-sm" data-platform="save">保存平台模型</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-platform="reset">恢复环境配置</button>
+          </div>
+        </div>
+
         <div class="panel">
           <div class="panel-head">
             <div>
@@ -6633,9 +6653,69 @@
       renderSettings();
     }
 
+    let platformVersion = "";
+    let platformDirty = false;
+    const modelPanel = $("platformPanel");
+    function showPlatform(data) {
+      if (!data) return;
+      modelPanel.hidden = false;
+      platformVersion = data.version;
+      platformDirty = false;
+      $("platformCurrent").textContent = `${data.overridden ? "后台配置" : "环境配置"} · ${data.model}`;
+      $("platformUrl").value = data.baseURL;
+      $("platformName").value = data.model;
+      $("platformKey").value = "";
+      $("platformKey").placeholder = data.hasKey ? "••••••••  留空保留当前密钥" : "填写 API Key";
+      $("platformModels").replaceChildren(new Option("请先获取模型列表", ""));
+      $("platformStatus").textContent = "单独保存，立即应用于平台对话。更换地址需重新填写密钥。测试会发起一次简短对话，可能计费。";
+    }
+    modelPanel.oninput = (event) => {
+      platformDirty = true;
+      if (event.target.id === "platformModels") {
+        if (event.target.value) $("platformName").value = event.target.value;
+        return;
+      }
+      if (event.target.id === "platformName") return;
+      $("platformModels").replaceChildren(new Option("请先获取模型列表", ""));
+      if (event.target.id === "platformUrl") $("platformKey").value = "";
+    };
+    async function platformAction(action) {
+      if (action === "reset" && !await confirmDialog("恢复环境配置？", "删除平台模型覆盖，恢复服务器环境中的地址、密钥和模型。")) return;
+      const body = { action, version: platformVersion };
+      if (action !== "reset") Object.assign(body, {
+        baseURL: $("platformUrl").value.trim(), apiKey: $("platformKey").value.trim(), model: $("platformName").value.trim(),
+      });
+      const controls = modelPanel.querySelectorAll("input,select,button");
+      controls.forEach((el) => el.disabled = true);
+      const status = $("platformStatus");
+      status.textContent = "请求中…";
+      try {
+        const data = await api("/api/v1/admin/settings/platform", { method: "POST", body });
+        if (action === "models") {
+          $("platformModels").replaceChildren(new Option("请选择模型", ""), ...data.models.map((id) => new Option(id, id)));
+          status.textContent = `获取到 ${data.models.length} 个模型。请在「可用模型」中选择，或手动输入。`;
+          return;
+        }
+        if (action === "test") {
+          status.textContent = "对话测试成功，未更改配置。";
+          return;
+        }
+        showPlatform(data);
+        toast("平台模型已更新");
+      } finally {
+        controls.forEach((el) => el.disabled = false);
+      }
+    }
+    modelPanel.querySelectorAll("[data-platform]").forEach((btn) => {
+      btn.onclick = () => platformAction(btn.dataset.platform).catch((err) => {
+        $("platformStatus").textContent = err.message;
+      });
+    });
+
     async function loadSettings(force, pending) {
       if (state.loaded.settings && !force) return;
       const d = await api("/api/v1/admin/settings/runtime");
+      if (!platformDirty || pending === "clear") showPlatform(d.platform);
       state.cache.settings = d;
       state.loaded.settings = true;
       setLastLoaded("settings");
@@ -6648,10 +6728,10 @@
     if ($("settingsReload")) {
       $("settingsReload").onclick = () =>
         (async () => {
-          if (settingsPendingCount()) {
+          if (settingsPendingCount() || platformDirty) {
             const ok = await confirmDialog(
               "放弃未保存的改动？",
-              `有 ${settingsPendingCount()} 项改动尚未保存，刷新会丢弃它们。`,
+              "刷新会丢弃未保存的设置和平台模型改动。",
               { danger: true, okText: "放弃并刷新" },
             );
             if (!ok) return;

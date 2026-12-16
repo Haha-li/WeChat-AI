@@ -7,6 +7,7 @@ import {
 } from "@wechat-ai/db";
 import { probeToolsHealth } from "@wechat-ai/llm";
 import { loadConfig } from "./config.js";
+import { PlatformModel } from "./platform-model.js";
 import { isPlaceholderRedisUrl, loadLinuxDoConfig } from "./oauth-linuxdo.js";
 
 function ok(msg: string): void {
@@ -40,6 +41,8 @@ async function main(): Promise<void> {
   if (/upstash\.io/i.test(cfg.redisUrl) && cfg.redisUrl.startsWith("redis://")) {
     warn("Upstash 建议使用 rediss://（TLS），当前是 redis://");
   }
+  const db = openDatabase(cfg.redisUrl);
+  await new PlatformModel(db, cfg).refresh();
   if (!cfg.llmApiKey) {
     fail("LLM_API_KEY missing (platform / admin LLM)");
     exitCode = 1;
@@ -86,7 +89,6 @@ async function main(): Promise<void> {
   }
 
   console.log("\nRedis");
-  const db = openDatabase(cfg.redisUrl);
   try {
     await db.ping();
     ok("PONG");

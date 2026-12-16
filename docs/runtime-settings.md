@@ -22,6 +22,12 @@ wa:settings:runtime（Redis JSON）  ←  管理面板写入
 所以：改动在**本节点立即生效**，其他节点**最多 5 秒**。没有用 pub/sub —— 一次 GET
 相对请求路径上的 Redis 流量可以忽略，也省掉一条订阅连接。
 
+## 平台默认模型
+
+超管在「设置 → 平台默认模型」填写 OpenAI 兼容 API 地址，点「获取模型列表」读取 `/models`，或手动填写模型 ID。「测试连接」只发一次简短对话，不验证联网能力，也不保存，可能产生费用。
+
+单独点击「保存平台模型」后，新对话请求立即使用新配置，其他节点按 5 秒周期同步。仅更换模型时密钥留空；换地址必须重新填写密钥。新增地址限公网 HTTPS，部署时配置的原地址仍可使用。连接信息采用 `LLM_PROVIDER_SECRET`（至少 16 位，各节点一致）加密，单独存放在 `wa:settings:platform-model`，更换该密钥前先恢复环境配置。通用设置的「全部恢复默认」不影响平台模型，请用「恢复环境配置」回到 `LLM_BASE_URL`、`LLM_API_KEY`、`LLM_MODEL`。
+
 ## 范围
 
 **不可配置（env-only）**，因为它们要么在能读 Redis 之前就得正确，要么改了会破坏已有数据：
@@ -29,7 +35,6 @@ wa:settings:runtime（Redis JSON）  ←  管理面板写入
 | 变量 | 原因 |
 |------|------|
 | `REDIS_URL` | 鸡生蛋：覆盖本身存在 Redis 里 |
-| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | 平台模型凭证 |
 | `LLM_PROVIDER_SECRET` | 改了之后所有用户已加密的自定义模型 key 全部解不开 |
 | `WECHAT_AI_TOKEN` / `LINUXDO_ADMIN_IDS` | 权限根，改错会把自己锁在外面 |
 | `SESSION_COOKIE_NAME` / `COOKIE_SECURE` | 改了当场踢掉所有会话 |

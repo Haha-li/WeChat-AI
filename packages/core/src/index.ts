@@ -112,3 +112,5 @@ export {
   type ChatflowRunInput,
   type ChatflowRunResult,
 } from "./chatflow/types.js";
+
+export { blockedHostReason, ipReason } from "./chatflow/http-guard.js";

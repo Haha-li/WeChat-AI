@@ -3,6 +3,32 @@ import { describe, it } from "node:test";
 import { LlmClient, formatCurrentTime, loadLlmConfigFromEnv } from "./client.js";
 
 describe("chatWithUsage", () => {
+  it("lists model IDs and keeps an in-flight tool loop on its original provider", async () => {
+    const seen: string[] = [];
+    const make = (model: string) => new LlmClient({
+      model, apiKey: "test", baseURL: `https://${model}.test/v1`,
+      fetchImpl: async (url, init) => {
+        assert.equal(init?.redirect, "error");
+        if (String(url).endsWith("/models")) {
+          return Response.json({ data: [{ id: "z" }, { id: "a" }] });
+        }
+        const body = JSON.parse(String(init?.body));
+        seen.push(body.model);
+        const message = body.messages.length === 1 && body.tools
+          ? { tool_calls: [{ id: "1", type: "function", function: { name: "get_current_time", arguments: "{}" } }] }
+          : { content: model };
+        return Response.json({ choices: [{ message }] });
+      },
+    });
+    const client = make("old");
+    assert.deepEqual(await client.listModels(), ["a", "z"]);
+    const turn = client.chatWithUsage([{ role: "user", content: "time" }], { tools: ["get_current_time"] });
+    client.usePlatform(make("new"));
+    assert.equal((await turn).text, "old");
+    assert.equal(await client.chat([{ role: "user", content: "hi" }]), "new");
+    assert.deepEqual(seen, ["old", "old", "new"]);
+  });
+
   it("uses native search only for opted-in turns and preserves image input and usage", async () => {
     const paths: string[] = [];
     const client = LlmClient.forPlatform({
