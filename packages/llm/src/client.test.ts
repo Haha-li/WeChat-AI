@@ -1,6 +1,36 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { formatCurrentTime, loadLlmConfigFromEnv } from "./client.js";
+import { LlmClient, formatCurrentTime, loadLlmConfigFromEnv } from "./client.js";
+
+describe("chatWithUsage", () => {
+  it("reserves the final round for text after repeated tool calls", async () => {
+    const rounds: boolean[] = [];
+    const client = LlmClient.forPlatform({
+      baseURL: "https://llm.test/v1",
+      apiKey: "test",
+      model: "test",
+      fetchImpl: async (_, init) => {
+        const body = JSON.parse(String(init?.body));
+        rounds.push(Boolean(body.tools));
+        const call = {
+          id: `call-${rounds.length}`,
+          type: "function",
+          function: { name: "get_current_time", arguments: "{}" },
+        };
+        const message = body.tools
+          ? { role: "assistant", content: null, tool_calls: [call] }
+          : { role: "assistant", content: "done" };
+        return Response.json({ choices: [{ message }] });
+      },
+    });
+    const result = await client.chatWithUsage([{ role: "user", content: "time?" }], {
+      tools: ["get_current_time"],
+      maxToolRounds: 2,
+    });
+    assert.deepEqual(rounds, [true, true, false]);
+    assert.equal(result.text, "done");
+  });
+});
 
 describe("formatCurrentTime", () => {
   it("returns JSON with iso and Asia/Shanghai fields", () => {

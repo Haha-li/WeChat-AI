@@ -373,9 +373,11 @@ export class LlmClient {
     let model = modelOverride ?? this.model;
 
     for (let round = 0; round <= maxRounds; round++) {
+      // Reserve the last round for text: no further tool results can be consumed.
+      const roundTools = round < maxRounds ? toolsOpt : undefined;
       const res = await this.createCompletion(
         apiMessages,
-        toolsOpt,
+        roundTools,
         upstream,
         modelOverride,
         maxTokensOverride,
@@ -392,7 +394,7 @@ export class LlmClient {
       }
 
       const toolCalls = choice.tool_calls;
-      if (toolsOpt && toolCalls?.length && round < maxRounds) {
+      if (roundTools && toolCalls?.length) {
         apiMessages.push({
           role: "assistant",
           content: choice.content ?? null,
