@@ -270,7 +270,10 @@ export class LlmClient {
   private client: OpenAI;
   private model: string;
   private temperature: number;
-  private maxTokens: number;
+  private readonly configuredMaxTokens?: number;
+  private get maxTokens(): number {
+    return this.configuredMaxTokens ?? 1024;
+  }
   private toolsBaseUrl: string | null;
   private toolsApiKey: string;
   private defaultUpstream: LlmUpstream | null;
@@ -279,7 +282,7 @@ export class LlmClient {
   constructor(cfg: LlmConfig) {
     this.model = cfg.model;
     this.temperature = cfg.temperature ?? 0.8;
-    this.maxTokens = cfg.maxTokens ?? 1024;
+    this.configuredMaxTokens = cfg.maxTokens;
     this.toolsBaseUrl = cfg.toolsBaseUrl
       ? normalizeBaseUrl(cfg.toolsBaseUrl)
       : null;
@@ -480,7 +483,8 @@ export class LlmClient {
     const body = {
       model, input, store: false, stream: false,
       tools: [{ type: "web_search" }], tool_choice: "auto",
-      max_output_tokens: opts.maxTokens ?? this.maxTokens,
+      // Responses counts reasoning as output. Only send an explicit budget, not the chat default.
+      max_output_tokens: opts.maxTokens ?? this.configuredMaxTokens,
       ...(opts.tools?.includes("get_current_time")
         ? { instructions: `Current time: ${formatCurrentTime(opts.timeZone)}` } : {}),
     };

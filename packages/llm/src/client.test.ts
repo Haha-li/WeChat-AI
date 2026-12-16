@@ -37,8 +37,13 @@ describe("chatWithUsage", () => {
         paths.push(String(url));
         const body = JSON.parse(String(init?.body));
         if (!String(url).endsWith("/responses")) {
+          assert.equal(body.max_tokens, 1024);
           return Response.json({ choices: [{ message: { content: "plain" } }] });
         }
+        if (body.max_output_tokens === 1024) {
+          return Response.json({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" } });
+        }
+        assert.ok(!("max_output_tokens" in body));
         assert.deepEqual(body.tools, [{ type: "web_search" }]);
         assert.equal(body.tool_choice, "auto");
         assert.equal(body.store, false);
@@ -62,6 +67,22 @@ describe("chatWithUsage", () => {
     assert.deepEqual(result, { text: "answer", promptTokens: 30, completionTokens: 5, totalTokens: 35, model: "vision" });
     assert.equal(await client.chat([{ role: "user", content: "hello" }]), "plain");
     assert.deepEqual(paths, ["https://llm.test/v1/responses", "https://llm.test/v1/chat/completions"]);
+  });
+
+  it("honors explicit native budgets and rejects truncated answers", async () => {
+    const limits: number[] = [];
+    const client = LlmClient.forPlatform({
+      baseURL: "https://llm.test/v1", apiKey: "test", model: "base", maxTokens: 2048,
+      fetchImpl: async (_, init) => {
+        limits.push(JSON.parse(String(init?.body)).max_output_tokens);
+        return Response.json({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" } });
+      },
+    });
+    for (const maxTokens of [undefined, 512]) {
+      await assert.rejects(client.chatWithUsage([{ role: "user", content: "news" }],
+        { nativeSearch: true, maxTokens }), /incomplete: max_output_tokens/);
+    }
+    assert.deepEqual(limits, [2048, 512]);
   });
 
   it("reserves the final round for text after repeated tool calls", async () => {
