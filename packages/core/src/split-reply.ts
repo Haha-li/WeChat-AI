@@ -2,6 +2,25 @@
  * Split a long assistant reply into multiple chat bubbles to feel human.
  */
 
+/** Conservative send budget matching the project's broadcast default, not a protocol limit. */
+export function splitForDelivery(text: string): string[] {
+  const limit = 2000;
+  const chunks: string[] = [];
+  let rest = text;
+  while (rest.length > limit) {
+    const prefix = rest.slice(0, limit);
+    const url = /https?:\/\/[^\s]*$/i.exec(prefix);
+    const boundary = Math.max(prefix.lastIndexOf("\n"), prefix.lastIndexOf(" ")) + 1;
+    let cut = url?.index || boundary || limit;
+    if (cut < limit && !prefix.slice(0, cut).trim()) cut = limit;
+    if (/[\uD800-\uDBFF]/.test(prefix[cut - 1]!)) cut--;
+    chunks.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
 export interface SplitReplyOptions {
   /** Max bubbles (default 5) */
   maxChunks?: number;

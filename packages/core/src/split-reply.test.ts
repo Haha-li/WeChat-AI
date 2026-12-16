@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { humanDelayMs, splitReplyIntoBubbles } from "./split-reply.js";
+import { humanDelayMs, splitForDelivery, splitReplyIntoBubbles } from "./split-reply.js";
+
+describe("splitForDelivery", () => {
+  it("keeps a URL together across a delivery boundary and preserves the tail", () => {
+    const url = `https://example.com/${"x".repeat(130)}`;
+    const text = `${"中".repeat(1950)}\n${url}\n\n${"🙂".repeat(2100)}末尾`;
+    const parts = splitForDelivery(text);
+    assert.equal(parts.join(""), text);
+    assert.ok(parts.some((p) => p.includes(url)));
+    assert.ok(parts.every((p) => p.length <= 2000 && !/[\uD800-\uDBFF]$/.test(p)));
+  });
+});
 
 describe("splitReplyIntoBubbles", () => {
   it("keeps short text as one bubble", () => {

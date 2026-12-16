@@ -35,6 +35,7 @@ export {
   type ProactiveSkipReason,
 } from "./proactive.js";
 export {
+  splitForDelivery,
   splitReplyIntoBubbles,
   humanDelayMs,
   type SplitReplyOptions,

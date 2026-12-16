@@ -178,12 +178,7 @@ function parseToResult(
     expandLongBubbles: true,
   });
 
-  let parts =
-    parsed.parts.length > 0
-      ? parsed.parts
-      : raw.trim()
-        ? [{ kind: "text" as const, text: raw.trim() }]
-        : [];
+  let parts = parsed.parts;
 
   if (opts.maxStickers <= 0) {
     parts = parts.map((p) =>
@@ -193,19 +188,6 @@ function parseToResult(
     );
   } else {
     parts = dropDisallowedStickers(parts, opts.allowed);
-  }
-
-  if (!parts.length && raw.trim()) {
-    const fallback = parseMultiBubbleReply(raw, {
-      maxBubbles: opts.maxBubbles,
-      maxChunkChars: opts.maxChunkChars,
-      maxStickers: 0,
-      fallbackSplit: true,
-      expandLongBubbles: true,
-    });
-    parts = fallback.parts.length
-      ? fallback.parts
-      : [{ kind: "text", text: raw.trim() }];
   }
 
   const bubbles = parts.map((p) =>

@@ -31,6 +31,7 @@ export interface TryChatServiceOptions {
   maxHistory: number;
   maxUserMsgsPerDay: number;
   maxUserMsgsPerSession: number;
+  splitReply?: boolean;
   multiBubbleJson?: boolean;
   maxReplyBubbles?: number;
   maxChunkChars?: number;
@@ -174,7 +175,7 @@ export class TryChatService {
   }
 
   private primaryMultiBubbleJson(): boolean {
-    if (this.opts.replyFilterEnabled === true) return false;
+    if (this.opts.splitReply === false || this.opts.replyFilterEnabled === true) return false;
     return this.opts.multiBubbleJson !== false;
   }
 
@@ -362,7 +363,7 @@ export class TryChatService {
     let filterPromptTokens = 0;
     let filterCompletionTokens = 0;
 
-    if (this.opts.replyFilterEnabled === true) {
+    if (this.opts.splitReply !== false && this.opts.replyFilterEnabled === true) {
       const filtered = await this.replyFilter.filter({
         rawText: usage.text,
         allowedStickerSlugs: [],
@@ -379,7 +380,7 @@ export class TryChatService {
                 ? ({ kind: "text" as const, text: `[表情:${p.slug}]` })
                 : p,
             )
-          : [{ kind: "text" as const, text: usage.text.trim() || "……" }];
+          : [{ kind: "text" as const, text: "……" }];
       displayText =
         filtered.displayText ||
         parts
@@ -391,8 +392,7 @@ export class TryChatService {
         maxBubbles: this.opts.maxReplyBubbles ?? 5,
         maxChunkChars: this.opts.maxChunkChars ?? 72,
         maxStickers: 0,
-        fallbackSplit: true,
-        expandLongBubbles: true,
+        splitReply: this.opts.splitReply,
       });
       parts =
         parsed.parts.length > 0

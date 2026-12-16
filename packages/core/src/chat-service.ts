@@ -38,6 +38,7 @@ import {
 } from "./prompt.js";
 import {
   parseMultiBubbleReply,
+  partsToLegacyBubbles,
   type ReplyPart,
 } from "./reply-format.js";
 import { dropDisallowedStickers, ReplyFilter } from "./reply-filter.js";
@@ -53,7 +54,8 @@ export interface ChatServiceOptions {
   allowUnapproved: boolean;
   unapprovedReply: string;
   noPersonaReply: string;
-  /** Ask model to return multi-bubble JSON (default true; ignored when replyFilterEnabled) */
+  splitReply?: boolean;
+  /** Ask for bubble JSON only when splitting without a second-pass filter. */
   multiBubbleJson?: boolean;
   maxReplyBubbles?: number;
   /** Soft max chars per WeChat bubble when re-splitting (default 72) */
@@ -302,7 +304,7 @@ export class ChatService {
 
   /** When filter is on, primary model should not emit send-plan JSON. */
   private primaryMultiBubbleJson(): boolean {
-    if (this.opts.replyFilterEnabled === true) return false;
+    if (this.opts.splitReply === false || this.opts.replyFilterEnabled === true) return false;
     return this.opts.multiBubbleJson !== false;
   }
 
@@ -328,7 +330,7 @@ export class ChatService {
     const maxStickers = this.opts.maxStickersPerReply ?? 2;
     const raw = (params.rawLlmText ?? "").trim();
 
-    if (this.opts.replyFilterEnabled === true) {
+    if (this.opts.splitReply !== false && this.opts.replyFilterEnabled === true) {
       const filtered = await this.replyFilter.filter({
         rawText: raw,
         allowedStickerSlugs: params.stickers.map((s) => s.slug),
@@ -346,20 +348,7 @@ export class ChatService {
           botName: params.botName ?? undefined,
         });
       }
-      const parts =
-        filtered.parts.length > 0
-          ? filtered.parts
-          : raw
-            ? [{ kind: "text" as const, text: raw }]
-            : [];
-      const bubbles =
-        filtered.bubbles.length > 0
-          ? filtered.bubbles
-          : parts.map((p) =>
-              p.kind === "text" ? p.text : `[表情:${p.slug}]`,
-            );
-      const displayText =
-        filtered.displayText || bubbles.join("\n") || raw;
+      const { parts, bubbles, displayText } = filtered;
       return {
         parts,
         bubbles,
@@ -372,37 +361,12 @@ export class ChatService {
       maxBubbles,
       maxChunkChars,
       maxStickers,
-      fallbackSplit: true,
-      expandLongBubbles: true,
+      splitReply: this.opts.splitReply,
     });
     const allowedSlugs = params.stickers.map((s) => s.slug);
-    // `raw` is only a safe fallback when it was not a recognised JSON envelope.
-    // Otherwise "the reply reduced to nothing" would be answered by sending
-    // `{"messages":[…]}` to the user verbatim — say nothing instead.
-    const rawFallback: ReplyPart[] =
-      !parsed.fromJson && raw ? [{ kind: "text" as const, text: raw }] : [];
-    let parts = parsed.parts.length > 0 ? parsed.parts : rawFallback;
-    // Drop invented / unknown sticker slugs (same rule as ReplyFilter path)
-    parts = dropDisallowedStickers(parts, allowedSlugs);
-    if (!parts.length) {
-      parts = rawFallback;
-    }
-    const bubbles =
-      parts.length > 0
-        ? parts.map((p) =>
-            p.kind === "text" ? p.text : `[表情:${p.slug}]`,
-          )
-        : raw
-          ? [raw]
-          : [];
-    const displayText =
-      parts.length > 0
-        ? parts
-            .map((p) =>
-              p.kind === "text" ? p.text : `[表情:${p.slug}]`,
-            )
-            .join("\n")
-        : parsed.displayText || bubbles.join("\n");
+    const parts = dropDisallowedStickers(parsed.parts, allowedSlugs);
+    const bubbles = partsToLegacyBubbles(parts);
+    const displayText = bubbles.join("\n");
     return {
       parts,
       bubbles,

@@ -64,6 +64,7 @@ import {
   humanDelayMs,
   P2PService,
   sanitizePartsStripStickerJson,
+  splitForDelivery,
   stripAllStickerJson,
   type ChatService,
   type HumanDelayOptions,
@@ -811,10 +812,10 @@ export class BotWorkerManager {
       parts: ReplyPart[],
       ownerUserId: string,
     ) => {
-      let clean = sanitizePartsStripStickerJson(parts, this.maxStickersPerReply());
+      const clean = sanitizePartsStripStickerJson(parts, this.maxStickersPerReply());
       if (!clean.length) return;
       try {
-        if (this.opts.splitReply === false || clean.length === 1) {
+        if (clean.length === 1) {
           await this.sendReplyPart(
             client,
             peerId,
@@ -2287,7 +2288,7 @@ export class BotWorkerManager {
           // ChatService already loaded the bot row — it hands the owner back
           // on the result rather than making us re-read it per message.
           const ownerUserId = result.ownerUserId || "";
-          if (this.opts.splitReply === false || parts.length === 1) {
+          if (parts.length === 1) {
             this.opts.log?.(
               `[worker] send 1 part peer=${job.peerId} kind=${parts[0]!.kind}`,
             );
@@ -2483,6 +2484,10 @@ export class BotWorkerManager {
 
     for (let i = 0; i < list.length; i++) {
       const part = list[i]!;
+      if (this.opts.splitReply === false) {
+        await this.sendReplyPart(client, peerId, contextToken, part, ownerUserId);
+        continue;
+      }
       const delayHint =
         part.kind === "text" ? part.text : `[表情:${part.slug}]`;
       const delay = humanDelayMs(delayHint, i, this.opts.replyDelay);
@@ -2535,11 +2540,9 @@ export class BotWorkerManager {
         );
         return;
       }
-      await client.sendText({
-        toUserId: peerId,
-        text,
-        contextToken,
-      });
+      for (const chunk of splitForDelivery(text)) {
+        await client.sendText({ toUserId: peerId, text: chunk, contextToken });
+      }
       return;
     }
 

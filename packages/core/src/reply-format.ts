@@ -56,7 +56,10 @@ export interface ParsedBubbles {
   fromJson: boolean;
 }
 
+const BUBBLE_ENVELOPE = /^(?:```(?:json)?\s*)?\{\s*["“](?:messages|bubbles|replies)["”]\s*:/i;
+
 export interface ParseMultiBubbleOptions {
+  splitReply?: boolean;
   maxBubbles?: number;
   /** Soft max chars per bubble; longer content is re-split (default 72) */
   maxChunkChars?: number;
@@ -92,6 +95,24 @@ export function parseMultiBubbleReply(
 
   let fromJson = false;
   let parts: ReplyPart[] = [];
+
+  if (opts?.splitReply === false) {
+    // Never mine code examples or inline arrays out of a normal prose reply.
+    const envelope = BUBBLE_ENVELOPE.test(text);
+    const decoded = envelope ? tryParseJsonParts(text, Number.MAX_SAFE_INTEGER, maxStickers) : null;
+    const source: ReplyPart[] = decoded || [{ kind: "text", text }];
+    const clean = sanitizePartsStripStickerJson(source, maxStickers);
+    const merged: ReplyPart[] = [];
+    for (const part of clean) {
+      const last = merged.at(-1);
+      if (last?.kind === "text" && part.kind === "text") last.text += `\n${part.text}`;
+      else merged.push(part);
+    }
+    return {
+      parts: merged, bubbles: partsToLegacyBubbles(merged),
+      displayText: partsToDisplayText(merged), fromJson: decoded !== null,
+    };
+  }
 
   const parsed = tryParseJsonParts(text, maxBubbles, maxStickers);
   if (parsed) {
@@ -273,8 +294,7 @@ export function stripAllStickerJson(text: string): string {
   // well-formed ones as real stickers first, so whatever is still here is
   // malformed or unusable and must not reach WeChat as text.
   s = s.replace(new RegExp(STICKER_TOKEN_LOOSE_SOURCE, "gi"), " ");
-  s = s.replace(/\s{2,}/g, " ").trim();
-  return s;
+  return (s === text ? s : s.replace(/ {2,}/g, " ")).trim();
 }
 
 export function partsToDisplayText(parts: ReplyPart[]): string {
@@ -464,7 +484,12 @@ function tryParseJsonParts(
     if (end > arrStart) candidate = body.slice(arrStart, end + 1);
   }
 
-  // Normalize common model quirks
+  // Chinese quotation marks are valid string content, not JSON delimiters.
+  try {
+    return normalizePartList(JSON.parse(candidate), maxBubbles, maxStickers);
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+  }
   candidate = candidate
     .replace(/[\u201c\u201d]/g, '"') // “ ”
     .replace(/[\u2018\u2019]/g, "'") // ‘ ’
@@ -476,7 +501,11 @@ function tryParseJsonParts(
     // returning null there would fall through to the raw-text splitter and
     // ship `{"messages":[…]}` to WeChat verbatim.
     return normalizePartList(data, maxBubbles, maxStickers);
-  } catch {
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    if (BUBBLE_ENVELOPE.test(candidate) || BUBBLE_ENVELOPE.test(text)) {
+      throw new Error("Malformed reply envelope", { cause: err });
+    }
     return null;
   }
 }
@@ -498,6 +527,10 @@ function normalizePartList(
     else if (typeof o.message === "string") arr = [o.message];
     else if (typeof o.content === "string") arr = [o.content];
     else if (typeof o.text === "string") arr = [o.text];
+  }
+  if (!arr && data && typeof data === "object" &&
+      ("messages" in data || "bubbles" in data || "replies" in data)) {
+    throw new Error("Malformed reply envelope: expected an array");
   }
   if (!arr) return null;
 

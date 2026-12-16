@@ -8,6 +8,33 @@ import {
 } from "./reply-format.js";
 
 describe("parseMultiBubbleReply", () => {
+  it("preserves paragraphs, indentation, links and literal JSON in complete replies", () => {
+    const text = `今日新闻\n\n  1. “芯片”\nhttps://example.com/${"a".repeat(150)}\n示例：[1,2]`;
+    const r = parseMultiBubbleReply(text, { splitReply: false });
+    assert.deepEqual(r.bubbles, [text]);
+    assert.equal(stripAllStickerJson(r.displayText), text);
+  });
+
+  it("decodes smart quotes in valid envelopes without normalizing their contents", () => {
+    const raw = JSON.stringify({ messages: ["今天的“新闻”", "第二条", "第三条"] });
+    assert.deepEqual(parseMultiBubbleReply(raw).bubbles, ["今天的“新闻”", "第二条", "第三条"]);
+    const r = parseMultiBubbleReply(raw, { splitReply: false, maxBubbles: 1 });
+    assert.deepEqual(r.bubbles, ["今天的“新闻”\n第二条\n第三条"]);
+  });
+
+  it("keeps all text around stickers and removes the fenced wrapper", () => {
+    const raw = '```json\n{"messages":["A",{"sticker":"wave"},"B","C"]}\n```';
+    const r = parseMultiBubbleReply(raw, { splitReply: false });
+    assert.deepEqual(r.parts, [
+      { kind: "text", text: "A" }, { kind: "sticker", slug: "wave" },
+      { kind: "text", text: "B\nC" },
+    ]);
+  });
+
+  it("never sends a broken messages envelope as plain text", () => {
+    assert.throws(() => parseMultiBubbleReply('{"messages":null}', { splitReply: false }), /Malformed reply/);
+    assert.throws(() => parseMultiBubbleReply('{"messages":["incomplete'), /Malformed reply/);
+  });
   it("parses {messages:[...]}", () => {
     const r = parseMultiBubbleReply(
       `{"messages":["你好呀～","今天过得怎么样？"]}`,

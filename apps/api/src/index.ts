@@ -175,6 +175,7 @@ async function main(): Promise<void> {
       allowUnapproved: cfg.allowUnapproved,
       unapprovedReply:
         `账号尚未开通对话权限。请前往网页端批准对话权限！\n（此项目为公益免费项目！使用文档：${publicBase}/docs）`,
+      splitReply: cfg.splitReply,
       multiBubbleJson: cfg.multiBubbleJson,
       replyFilterEnabled: cfg.replyFilterEnabled,
       maxReplyBubbles: cfg.maxReplyChunks,
@@ -208,6 +209,7 @@ async function main(): Promise<void> {
     maxHistory: cfg.tryChatMaxHistory,
     maxUserMsgsPerDay: cfg.tryChatMaxUserMsgsPerDay,
     maxUserMsgsPerSession: cfg.tryChatMaxUserMsgsPerSession,
+    splitReply: cfg.splitReply,
     multiBubbleJson: cfg.multiBubbleJson,
     replyFilterEnabled: cfg.replyFilterEnabled,
     maxReplyBubbles: cfg.maxReplyChunks,

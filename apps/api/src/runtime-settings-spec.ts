@@ -212,7 +212,7 @@ export const SETTING_SPECS: SettingSpec[] = [
     group: "chat",
     label: "多气泡分条发送",
     type: "bool",
-    hint: "关闭后一次性发送整段回复",
+    hint: "关闭后保留段落和链接，不要求气泡 JSON，不做二次排版；表情和超长文本单独发送",
   },
   {
     key: "multiBubbleJson",
