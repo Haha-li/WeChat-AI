@@ -1,3 +1,4 @@
+import { startReplyWait, type WaitOptions } from "./reply-wait.js";
 import { createHash, randomUUID } from "node:crypto";
 import { hostname as osHostname } from "node:os";
 import {
@@ -164,6 +165,7 @@ export interface WorkerOptions {
   maxReplyChunks?: number;
   maxChunkChars?: number;
   /** typing delay tuning */
+  waitOptions?: WaitOptions;
   replyDelay?: HumanDelayOptions;
   /** Allow outbound stickers/images (default true) */
   stickerSendEnabled?: boolean;
@@ -247,6 +249,7 @@ export interface WorkerRuntimeStats {
  *   so slow AI does not stall long-poll.
  */
 export class BotWorkerManager {
+  private waits = new Map<LocalInboundJob, ReturnType<typeof startReplyWait>>();
   private stopped = false;
   private readonly workerId: string;
   // Admin-editable at runtime (see applyRuntimeConfig). Every one of these is
@@ -392,6 +395,7 @@ export class BotWorkerManager {
     inboundMediaMaxBytes?: number;
     voiceTranscriptEnabled?: boolean;
     splitReply?: boolean;
+    waitOptions?: WaitOptions;
     replyDelay?: HumanDelayOptions;
     peerRatePerMinute?: number;
     maxBotsPerWorker?: number;
@@ -436,6 +440,7 @@ export class BotWorkerManager {
       this.opts.voiceTranscriptEnabled = patch.voiceTranscriptEnabled;
     }
     if (patch.splitReply !== undefined) this.opts.splitReply = patch.splitReply;
+    if (patch.waitOptions) this.opts.waitOptions = patch.waitOptions;
     if (patch.replyDelay !== undefined) this.opts.replyDelay = patch.replyDelay;
     if (patch.nodeLabel !== undefined) this.opts.nodeLabel = patch.nodeLabel;
     if (patch.nodeRegion !== undefined) this.opts.nodeRegion = patch.nodeRegion;
@@ -972,6 +977,7 @@ export class BotWorkerManager {
    */
   stop(): void {
     this.stopped = true;
+    this.cancelWaits();
     this.runtimeActive = false;
     this.proactive?.stop();
     this.proactive = null;
@@ -1349,6 +1355,7 @@ export class BotWorkerManager {
     if (fenced) {
       if (!this.fenced) {
         this.fenced = true;
+        this.cancelWaits();
         this.opts.log?.(
           `[worker] fenced by admin — releasing leases and leaving fleet id=${this.workerId}`,
         );
@@ -1562,6 +1569,7 @@ export class BotWorkerManager {
         beforeRestart: async () => {
           // Drain fleet membership so peers pick up bots quickly
           this.stopped = true;
+          this.cancelWaits();
           this.runtimeActive = false;
           try {
             const owned = [...this.loops.keys()];
@@ -1699,7 +1707,14 @@ export class BotWorkerManager {
     }
   }
 
+  private cancelWaits(botId?: string): void {
+    for (const [job, wait] of this.waits) {
+      if (!botId || job.botId === botId) void wait.stop();
+    }
+  }
+
   private dropLocalLoop(botId: string): void {
+    this.cancelWaits(botId);
     this.nextGen(botId);
     this.loops.delete(botId);
   }
@@ -2244,12 +2259,23 @@ export class BotWorkerManager {
       .catch(() => undefined);
 
     try {
+      if (this.stopped || this.fenced || this.clients.get(job.botId) !== client) return;
+      const peer = { toUserId: job.peerId, contextToken: job.contextToken };
+      const wait = this.opts.waitOptions && startReplyWait(this.opts.waitOptions, {
+        typing: () => client.refreshTyping(peer),
+        hint: (text) => client.sendText({ ...peer, text, timeoutMs: 4000 }),
+      });
+      if (wait) this.waits.set(job, wait);
       const result = await this.opts.chat.handleInbound({
+        onProgress: wait?.progress,
         botAccountId: job.botId,
         peerId: job.peerId,
         text: job.text.trim(),
         contextToken: job.contextToken,
         attachments,
+      }).finally(async () => {
+        this.waits.delete(job);
+        await wait?.stop();
       });
 
       if (result.kind === "reject" && result.text) {
@@ -2384,7 +2410,8 @@ export class BotWorkerManager {
       try {
         await client.sendText({
           toUserId: job.peerId,
-          text: "抱歉，我这边刚才出了点问题，请稍后再试。",
+          text: err instanceof Error && /timeout|timed out|超时/i.test(err.name + " " + err.message)
+            ? "这次请求超时了，请稍后再试。" : "抱歉，我这边刚才出了点问题，请稍后再试。",
           contextToken: job.contextToken,
         });
       } catch {

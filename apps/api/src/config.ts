@@ -159,6 +159,11 @@ export interface AppConfig {
    * Enable with REPLY_FILTER_ENABLED=true only if format quality needs a dedicated pass.
    */
   replyFilterEnabled: boolean;
+  typingRefreshSec: number;
+  waitHints: boolean;
+  firstHintSec: number;
+  secondHintSec: number;
+  searchProgress: boolean;
   /** Human-like delay between WeChat bubbles */
   replyDelayMsPerChar: number;
   replyDelayMinMs: number;
@@ -344,6 +349,14 @@ export function resolveAppVersion(
   return fallback;
 }
 
+function waitSeconds(value: string | undefined, min: number, max: number): number {
+  const seconds = Number(value);
+  if (!Number.isInteger(seconds) || seconds < min || seconds > max) {
+    throw new Error('Invalid reply wait interval: expected ' + min + '–' + max + ' seconds');
+  }
+  return seconds;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const repoRoot = resolveRepoRoot();
   const port = Number(env.WECHAT_AI_PORT ?? "8787");
@@ -492,6 +505,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     maxChunkChars: Number(env.MAX_CHUNK_CHARS ?? "72"),
     multiBubbleJson: env.MULTI_BUBBLE_JSON !== "false",
     replyFilterEnabled: env.REPLY_FILTER_ENABLED === "true",
+    typingRefreshSec: waitSeconds(env.TYPING_REFRESH_SEC ?? "5", 0, 60),
+    waitHints: env.WAIT_HINTS !== "false",
+    firstHintSec: waitSeconds(env.FIRST_HINT_SEC ?? "10", 3, 180),
+    secondHintSec: waitSeconds(env.SECOND_HINT_SEC ?? "30", 0, 300),
+    searchProgress: env.SEARCH_PROGRESS !== "false",
     replyDelayMsPerChar: Number(env.REPLY_DELAY_MS_PER_CHAR ?? "90"),
     replyDelayMinMs: Number(env.REPLY_DELAY_MIN_MS ?? "1400"),
     replyDelayMaxMs: Number(env.REPLY_DELAY_MAX_MS ?? "5500"),

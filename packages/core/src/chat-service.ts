@@ -116,6 +116,7 @@ export interface ChatServiceOptions {
 }
 
 export interface InboundChatRequest {
+  onProgress?: ChatCallOptions["onProgress"];
   botAccountId: string;
   peerId: string;
   text: string;
@@ -626,6 +627,7 @@ export class ChatService {
       if (visionModel && attachments.some((a) => a.dataUri)) {
         callOpts.model = visionModel;
       }
+      callOpts.onProgress = req.onProgress;
       const usage = await chatClient.chatWithUsage(messages, callOpts);
       rawLlmText = usage.text;
       promptTokens = usage.promptTokens;

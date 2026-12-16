@@ -151,6 +151,7 @@ export class ILinkClient {
     toUserId: string;
     text: string;
     contextToken: string;
+    timeoutMs?: number;
     clientId?: string;
   }): Promise<SendMessageResponse> {
     this.requireToken();
@@ -168,7 +169,7 @@ export class ILinkClient {
         context_token: params.contextToken,
         item_list: [{ type: 1, text_item: { text: params.text } }],
       },
-    });
+    }, params.timeoutMs);
   }
 
   /**
@@ -320,6 +321,11 @@ export class ILinkClient {
     return this.sendTyping({ ...params, status: 1 });
   }
 
+  /** Concurrent refreshes use the warm ticket only; never block delivery on ticket renewal. */
+  refreshTyping(peer: { toUserId: string; contextToken: string }): Promise<unknown> {
+    return this.postTyping(peer.toUserId, peer.contextToken, 1, this.getCachedTypingTicket(peer.toUserId));
+  }
+
   /** Clear the indicator (call once the reply has been sent). */
   async stopTyping(params: {
     toUserId: string;
@@ -342,7 +348,7 @@ export class ILinkClient {
       status,
     };
     if (ticket) body.typing_ticket = ticket;
-    return this.postJson("/ilink/bot/sendtyping", body);
+    return this.postJson("/ilink/bot/sendtyping", body, Math.min(3000, this.timeoutMs));
   }
 
   private rememberTypingTicket(toUserId: string, ticket: string): void {

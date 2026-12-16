@@ -239,6 +239,7 @@ async function main(): Promise<void> {
     splitReply: cfg.splitReply,
     maxReplyChunks: cfg.maxReplyChunks,
     maxChunkChars: cfg.maxChunkChars,
+    waitOptions: cfg,
     replyDelay: {
       msPerChar: cfg.replyDelayMsPerChar,
       minMs: cfg.replyDelayMinMs,

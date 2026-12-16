@@ -10,6 +10,7 @@ import type { AppConfig } from "./config.js";
 export class ModelInputError extends Error {}
 
 const connection = z.object({
+  reasoningEffort: z.enum(["low", "medium", "high"]).optional(),
   baseURL: z.string().trim().min(1).max(1024),
   model: z.string().trim().max(256).regex(/^[^\x00-\x1f]*$/),
   apiKey: z.string().trim().max(4096).regex(/^[!-~]*$/),
@@ -47,6 +48,7 @@ return 1`;
 /** Atomic Redis CAS across nodes. An older in-flight read cannot undo a local save. */
 export class PlatformModel {
   private stored = "";
+  private effort?: Connection["reasoningEffort"];
   private readonly defaults: Connection;
   readonly client: LlmClient;
   readonly vision: LlmClient | null;
@@ -75,7 +77,7 @@ export class PlatformModel {
 
   view() {
     return { baseURL: this.cfg.llmBaseUrl.replace(/\/+$/, ""), model: this.cfg.llmModel,
-      hasKey: Boolean(this.cfg.llmApiKey), overridden: Boolean(this.stored),
+      reasoningEffort: this.effort, hasKey: Boolean(this.cfg.llmApiKey), overridden: Boolean(this.stored),
       version: createHash("sha256").update(this.stored).digest("hex") };
   }
 
@@ -91,7 +93,7 @@ export class PlatformModel {
     const url = baseURL === this.defaults.baseURL ? baseURL : validateEndpoint(baseURL);
     if (!apiKey && url !== this.view().baseURL) throw new ModelInputError("更换地址必须重新输入密钥");
     if (!apiKey && !this.cfg.llmApiKey) throw new ModelInputError("请填写 API 密钥");
-    return { baseURL: url, apiKey: apiKey || this.cfg.llmApiKey, model };
+    return { baseURL: url, apiKey: apiKey || this.cfg.llmApiKey, model, reasoningEffort: result.data.reasoningEffort };
   }
 
   async probe(input: unknown, list: boolean) {
@@ -132,6 +134,7 @@ export class PlatformModel {
     this.client.usePlatform(next);
     if (vision) this.vision!.usePlatform(vision);
     Object.assign(this.cfg, { llmModel: c.model, llmBaseUrl: c.baseURL, llmApiKey: c.apiKey });
+    this.effort = c.reasoningEffort;
     this.stored = raw;
   }
 }

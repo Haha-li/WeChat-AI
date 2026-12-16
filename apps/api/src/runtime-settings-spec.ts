@@ -19,6 +19,11 @@ export type RuntimeSettingKey =
   | "maxReplyChunks"
   | "maxChunkChars"
   | "shortHistoryLimit"
+  | "typingRefreshSec"
+  | "waitHints"
+  | "firstHintSec"
+  | "secondHintSec"
+  | "searchProgress"
   | "replyDelayMsPerChar"
   | "replyDelayMinMs"
   | "replyDelayMaxMs"
@@ -256,6 +261,26 @@ export const SETTING_SPECS: SettingSpec[] = [
     type: "int",
     min: 2,
     max: 100,
+  },
+  {
+    key: "typingRefreshSec", env: "TYPING_REFRESH_SEC", group: "chat",
+    label: "输入状态刷新间隔（秒，0 关闭）", type: "int", min: 0, max: 60,
+  },
+  {
+    key: "waitHints", env: "WAIT_HINTS", group: "chat",
+    label: "长等待提示（最多两次）", type: "bool",
+  },
+  {
+    key: "firstHintSec", env: "FIRST_HINT_SEC", group: "chat",
+    label: "首次等待提示（秒）", type: "int", min: 3, max: 180,
+  },
+  {
+    key: "secondHintSec", env: "SECOND_HINT_SEC", group: "chat",
+    label: "第二次等待提示（秒，0 或不大于首次时关闭）", type: "int", min: 0, max: 300,
+  },
+  {
+    key: "searchProgress", env: "SEARCH_PROGRESS", group: "chat",
+    label: "等待提示显示实际搜索和回复进度", type: "bool",
   },
   {
     key: "replyDelayMsPerChar",

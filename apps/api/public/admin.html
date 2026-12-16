@@ -4619,6 +4619,12 @@
             <label>API 地址<input id="platformUrl" type="url" placeholder="https://api.openai.com/v1" autocomplete="off" /></label>
             <label>API Key<input id="platformKey" type="password" autocomplete="new-password" /></label>
             <label>默认模型<input id="platformName" placeholder="输入模型 ID 或从列表选择" autocomplete="off" /></label>
+            <label>思考强度<select id="platformEffort">
+              <option value="">默认（由模型决定）</option>
+              <option value="low">低 · 快速回复</option>
+              <option value="medium">中 · 均衡</option>
+              <option value="high">高 · 深度思考</option>
+            </select></label>
             <label>可用模型<select id="platformModels"><option value="">请先获取模型列表</option></select></label>
           </div>
           <p class="muted" style="margin:10px 0;font-size:12px" id="platformStatus" role="status"></p>
@@ -6664,6 +6670,7 @@
       $("platformCurrent").textContent = `${data.overridden ? "后台配置" : "环境配置"} · ${data.model}`;
       $("platformUrl").value = data.baseURL;
       $("platformName").value = data.model;
+      $("platformEffort").value = data.reasoningEffort || "";
       $("platformKey").value = "";
       $("platformKey").placeholder = data.hasKey ? "••••••••  留空保留当前密钥" : "填写 API Key";
       $("platformModels").replaceChildren(new Option("请先获取模型列表", ""));
@@ -6675,7 +6682,7 @@
         if (event.target.value) $("platformName").value = event.target.value;
         return;
       }
-      if (event.target.id === "platformName") return;
+      if (["platformName", "platformEffort"].includes(event.target.id)) return;
       $("platformModels").replaceChildren(new Option("请先获取模型列表", ""));
       if (event.target.id === "platformUrl") $("platformKey").value = "";
     };
@@ -6683,6 +6690,7 @@
       if (action === "reset" && !await confirmDialog("恢复环境配置？", "删除平台模型覆盖，恢复服务器环境中的地址、密钥和模型。")) return;
       const body = { action, version: platformVersion };
       if (action !== "reset") Object.assign(body, {
+        reasoningEffort: $("platformEffort").value || undefined,
         baseURL: $("platformUrl").value.trim(), apiKey: $("platformKey").value.trim(), model: $("platformName").value.trim(),
       });
       const controls = modelPanel.querySelectorAll("input,select,button");

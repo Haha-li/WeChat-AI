@@ -1,3 +1,4 @@
+import { streamed, type Progress } from "./streaming.js";
 import OpenAI, { type ClientOptions } from "openai";
 import type {
   ChatCompletionMessageParam,
@@ -16,6 +17,7 @@ export interface LlmUpstream {
 }
 
 export interface LlmConfig {
+  reasoningEffort?: "low" | "medium" | "high";
   httpAgent?: ClientOptions["httpAgent"];
   /**
    * When toolsGateway is set, chat goes to tools /v1/chat/completions.
@@ -102,6 +104,7 @@ export interface ChatResult {
 export type BuiltinToolName = "get_current_time" | "web_search";
 
 export interface ChatCallOptions {
+  onProgress?: Progress;
   /** Platform Responses API only; never forward user credentials here. */
   nativeSearch?: boolean;
   /** Whitelist of built-in tools to expose (empty / omit = no tools) */
@@ -269,6 +272,7 @@ export class LlmClient {
   }
   private client: OpenAI;
   private model: string;
+  private readonly effort: LlmConfig["reasoningEffort"];
   private temperature: number;
   private readonly configuredMaxTokens?: number;
   private get maxTokens(): number {
@@ -280,6 +284,7 @@ export class LlmClient {
   private timeoutMs: number;
 
   constructor(cfg: LlmConfig) {
+    this.effort = cfg.reasoningEffort;
     this.model = cfg.model;
     this.temperature = cfg.temperature ?? 0.8;
     this.configuredMaxTokens = cfg.maxTokens;
@@ -414,9 +419,7 @@ export class LlmClient {
       const res = await this.createCompletion(
         apiMessages,
         roundTools,
-        upstream,
-        modelOverride,
-        maxTokensOverride,
+        { upstream, modelOverride, maxTokensOverride, progress: opts.onProgress },
       );
 
       const usage = res.usage;
@@ -438,12 +441,14 @@ export class LlmClient {
         });
         for (const tc of toolCalls) {
           const fn = tc.function;
+          if (fn?.name === "web_search") opts.onProgress?.("searching");
           const result = await this.runBuiltinTool(
             fn?.name ?? "",
             fn?.arguments ?? "{}",
             timeZone,
             opts.webSearch,
           );
+          if (fn?.name === "web_search" && !result.includes('"error":')) opts.onProgress?.("searched");
           apiMessages.push({
             role: "tool",
             tool_call_id: tc.id,
@@ -482,13 +487,18 @@ export class LlmClient {
     // The pinned SDK only types web_search_preview; use its authenticated transport for web_search.
     const body = {
       model, input, store: false, stream: false,
+      ...(this.effort ? { reasoning: { effort: this.effort } } : {}),
       tools: [{ type: "web_search" }], tool_choice: "auto",
       // Responses counts reasoning as output. Only send an explicit budget, not the chat default.
       max_output_tokens: opts.maxTokens ?? this.configuredMaxTokens,
       ...(opts.tools?.includes("get_current_time")
         ? { instructions: `Current time: ${formatCurrentTime(opts.timeZone)}` } : {}),
     };
-    const res = await this.client.post<typeof body, OpenAI.Responses.Response>("/responses", { body });
+    const res = opts.onProgress
+      ? await streamed<OpenAI.Responses.Response>(this.client, body, {
+          native: true, progress: opts.onProgress, timeout: this.timeoutMs,
+        })
+      : await this.client.post<typeof body, OpenAI.Responses.Response>("/responses", { body });
     if (res.status && res.status !== "completed") {
       throw new Error(`Native search ${res.status}: ${res.error?.code || res.incomplete_details?.reason || "no details"}`);
     }
@@ -504,10 +514,10 @@ export class LlmClient {
   private async createCompletion(
     apiMessages: ChatCompletionMessageParam[],
     tools: ChatCompletionTool[] | undefined,
-    upstream: LlmUpstream | null | undefined,
-    modelOverride?: string | null,
-    maxTokensOverride?: number | null,
+    options: { upstream?: LlmUpstream | null; modelOverride: string | null;
+      maxTokensOverride: number | null; progress?: Progress },
   ) {
+    const { upstream, modelOverride, maxTokensOverride, progress } = options;
     // User custom path: must go through tools with upstream body field.
     if (upstream) {
       return this.createViaToolsGateway(
@@ -518,12 +528,17 @@ export class LlmClient {
       );
     }
     // Platform path: direct OpenAI SDK (admin-configured LLM).
-    return this.client.chat.completions.create({
+    const body = {
+      ...(this.effort ? { reasoning_effort: this.effort } : {}),
       model: modelOverride ?? this.model,
       messages: apiMessages,
       temperature: this.temperature,
       max_tokens: maxTokensOverride ?? this.maxTokens,
       ...(tools ? { tools, tool_choice: "auto" as const } : {}),
+    };
+    if (!progress) return this.client.chat.completions.create(body);
+    return streamed<OpenAI.Chat.ChatCompletion>(this.client, body, {
+      native: false, progress, timeout: this.timeoutMs,
     });
   }
 

@@ -53,7 +53,8 @@ function setup() {
 it("encrypts credentials, refreshes peers, rejects stale saves and restores env", async () => {
   const { db, cfg, platform, stored } = setup();
   const peer = new PlatformModel(db, { ...cfg });
-  const draft = { ...platform.view(), apiKey: "replacement-secret", model: "new" };
+  const draft = { ...platform.view(), apiKey: "replacement-secret", model: "new", reasoningEffort: "medium" };
+  await assert.rejects(platform.save({ ...draft, reasoningEffort: "unsupported" }));
   await platform.save(draft);
   assert.equal(cfg.llmModel, "new");
   assert.ok(stored() && !stored()!.includes("replacement-secret"));
@@ -61,11 +62,13 @@ it("encrypts credentials, refreshes peers, rejects stale saves and restores env"
   await assert.rejects(peer.save(draft), /刷新/);
   await peer.refresh();
   assert.equal(peer.view().model, "new");
+  assert.equal(peer.view().reasoningEffort, "medium");
   await platform.save({ ...platform.view(), apiKey: "", model: "other" });
   assert.equal(cfg.llmApiKey, "replacement-secret");
   await platform.reset(platform.view().version);
   assert.equal(cfg.llmApiKey, "original-secret");
   assert.equal(cfg.llmModel, "original");
+  assert.equal(platform.view().reasoningEffort, undefined);
 });
 
 it("requires a new key for a different URL and rejects unsafe targets", async () => {
