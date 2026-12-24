@@ -99,18 +99,50 @@ function decodeImage(data: string): Buffer {
   return Buffer.from(raw, "base64");
 }
 
+function imageFromText(text: string): string | undefined {
+  const value = text.trim();
+  if (/^(?:https:\/\/|data:image\/)[^\s]+$/i.test(value)) return value;
+  return /!\[[^\]\n]*\]\(\s*<?((?:https:\/\/|data:image\/)[^\s)>]+)>?\s*\)/i.exec(value)?.[1];
+}
+
+function imageFromPart(part: unknown): string | undefined {
+  if (typeof part === "string") return imageFromText(part);
+  if (!part || typeof part !== "object") return undefined;
+  const p = part as Record<string, unknown>;
+  if (typeof p.b64_json === "string") return `data:image/png;base64,${p.b64_json}`;
+  const image = p.image_url || p;
+  if (typeof image === "string") return image;
+  if (typeof image === "object" && "url" in image && typeof image.url === "string") return image.url;
+  if (typeof p.text === "string") return imageFromText(p.text);
+  return undefined;
+}
+
+function chatImage(raw: Buffer): string {
+  const message = JSON.parse(raw.toString("utf8"))?.choices?.[0]?.message;
+  const images = Array.isArray(message?.images) ? message.images : [];
+  const parts = Array.isArray(message?.content) ? message.content : [message?.content];
+  for (const part of [...images, ...parts]) {
+    const source = imageFromPart(part);
+    if (source) return source;
+  }
+  throw new DrawError("对话接口未返回图片，请确认生图模型支持 Chat Completions 图片输出。");
+}
+
 /** Each request has one deadline covering generation and any signed CDN download. */
 export async function generateImage(cfg: {
   baseURL: string; apiKey: string; model: string; agent?: Agent;
 }, prompt: string): Promise<Buffer> {
   const signal = AbortSignal.timeout(180000);
-  const body = JSON.stringify({ model: cfg.model, prompt, n: 1 });
-  const raw = await transfer(new URL(`${cfg.baseURL}/images/generations`), signal, { body, key: cfg.apiKey, agent: cfg.agent });
-  const item = JSON.parse(raw.toString("utf8"))?.data?.[0];
-  if (!item?.b64_json && !item?.url) throw new DrawError("生图接口未返回图片数据或下载地址。");
-  const bytes = item.b64_json
-    ? decodeImage(item.b64_json)
-    : await transfer(imageDownloadUrl(item?.url), signal, { agent: publicAgent });
+  const body = JSON.stringify({
+    model: cfg.model,
+    messages: [{ role: "user", content: `请根据以下描述生成一张图片，直接返回图片：\n${prompt}` }],
+    stream: false,
+  });
+  const raw = await transfer(new URL(`${cfg.baseURL}/chat/completions`), signal, { body, key: cfg.apiKey, agent: cfg.agent });
+  const source = chatImage(raw);
+  const bytes = /^data:image\//i.test(source)
+    ? decodeImage(source)
+    : await transfer(imageDownloadUrl(source), signal, { agent: publicAgent });
   assertSafeStickerImage(bytes, undefined, { maxBytes });
   return bytes;
 }

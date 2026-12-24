@@ -4629,7 +4629,7 @@
             </select></label>
             <label>可用模型<select id="platformModels"><option value="">请先获取模型列表</option></select></label>
           </div>
-          <p class="muted" style="margin:10px 0;font-size:12px">生图复用平台地址和密钥，调用 POST /images/generations。填写后，已批准的微信用户可发送「/画图 描述」或「帮我生成一张…图片」，每次一张，可能单独计费。</p>
+          <p class="muted" style="margin:10px 0;font-size:12px">生图复用平台地址和密钥，调用 POST /chat/completions，请选择支持图片输出的对话模型。填写后，已批准的微信用户可发送「/画图 描述」或「帮我生成一张…图片」，每次一张，可能单独计费。</p>
           <p class="muted" style="margin:10px 0;font-size:12px" id="platformStatus" role="status"></p>
           <div class="row-actions" style="flex-wrap:wrap">
             <button type="button" class="btn btn-ghost btn-sm" data-platform="models">获取模型列表</button>

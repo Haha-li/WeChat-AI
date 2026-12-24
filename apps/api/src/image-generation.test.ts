@@ -47,16 +47,28 @@ it("blocks unsafe downloads without stripping signed query parameters", () => {
   assert.equal(imageDownloadUrl("https://cdn.example.org/a?sig=abc").search, "?sig=abc");
 });
 
-it("uses the image endpoint once, checks bytes, and never retries chargeable errors", async t => {
+it("uses chat completions with the image model and never retries chargeable errors", async t => {
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
   const calls: string[] = [];
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
-    const { model, prompt, n } = JSON.parse(body);
-    calls.push(`${req.url}:${req.headers.authorization}:${model}:${prompt}:${n}`);
-    if (prompt === "failed") res.statusCode = 503;
-    res.end(JSON.stringify({ data: [{ b64_json: prompt === "bad" ? "YWJj" : png }] }));
+    const { model, messages, stream } = JSON.parse(body);
+    const prompt = messages?.[0]?.content;
+    calls.push(`${req.url}:${req.headers.authorization}:${model}:${messages?.[0]?.role}:${stream}:${prompt}`);
+    if (prompt?.endsWith("failed")) res.statusCode = 503;
+    const url = `data:image/png;base64,${png}`;
+    const image = { type: "image_url", image_url: { url } };
+    const variants: Record<string, unknown> = {
+      cat: { images: [image], content: null },
+      parts: { content: [{ type: "text", text: "done" }, image] },
+      markdown: { content: `完成了！\n![cat](${url})` },
+      bad: { content: "data:image/png;base64,YWJj" },
+      text: { content: "没有图片" },
+      unsafe: { content: "![x](https://127.0.0.1/a)" },
+    };
+    const message = variants[prompt?.split("\n").at(-1)];
+    res.end(JSON.stringify({ choices: [{ message }] }));
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -65,8 +77,13 @@ it("uses the image endpoint once, checks bytes, and never retries chargeable err
   assert.ok(address && typeof address === "object");
   const cfg = { baseURL: `http://127.0.0.1:${address.port}/v1`, apiKey: "test", model: "art" };
   assert.deepEqual(await generateImage(cfg, "cat"), Buffer.from(png, "base64"));
-  assert.equal(calls[0], "/v1/images/generations:Bearer test:art:cat:1");
+  assert.match(calls[0], /^\/v1\/chat\/completions:Bearer test:art:user:false:.*生成.*\ncat$/);
+  for (const input of ["parts", "markdown"]) {
+    assert.deepEqual(await generateImage(cfg, input), Buffer.from(png, "base64"));
+  }
+  await assert.rejects(generateImage(cfg, "text"), /未返回图片/);
+  await assert.rejects(generateImage(cfg, "unsafe"), /Unsafe/);
   await assert.rejects(generateImage(cfg, "bad"));
   await assert.rejects(generateImage(cfg, "failed"), /503/);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 7);
 });
