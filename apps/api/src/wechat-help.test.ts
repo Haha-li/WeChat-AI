@@ -15,9 +15,12 @@ it("matches only standalone help commands and hides disabled sections", () => {
 it("puts each natural language example inside its own enabled section", () => {
   const platform = { imageEnabled: true, imageNatural: true, videoConfig: () => ({ naturalLanguage: true }) };
   const text = wechatHelp("/help", platform, true)!;
-  const rendered = text.replace(/(?<!\n)\n(?!\n)/g, "");
-  assert.equal(rendered, text, "single newlines disappear in the WeChat client");
-  const [image, video, accounts] = text.split(/\n{3,}/).slice(1);
+  assert.doesNotMatch(text, /\n{3,}/);
+  const groups = text.split("\n\n");
+  assert.equal(groups.length, 6);
+  const [image, video, accounts] = groups.slice(1);
+  assert.equal(image.split("  \n").length, 6);
+  assert.equal(video.split("  \n").length, 7);
   assert.match(image, /获取图片[\s\S]*自然语言[\s\S]*壁纸/);
   assert.match(video, /获取视频[\s\S]*自然语言[\s\S]*视频/);
   assert.match(accounts, /我的身份/);

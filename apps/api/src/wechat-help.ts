@@ -36,6 +36,6 @@ export function wechatHelp(text: string, platform: HelpFeatures | undefined, p2p
     "💬 好友对话\n@用户名：发起对话\n/同意、/拒绝：处理对话请求\n/取消请求：撤回邀请\n/断开：结束好友对话，恢复 AI 聊天",
     "🚫 黑名单\n/拉黑 用户名：加入黑名单\n/取消拉黑 用户名：移出黑名单\n/黑名单：查看列表",
   );
-  // WeChat can collapse single line breaks. Keep commands in separate paragraphs.
-  return groups.map(group => group.replaceAll("\n", "\n\n")).join("\n\n\n");
+  // Markdown hard breaks keep commands on separate lines without paragraph gaps.
+  return groups.map(group => group.replaceAll("\n", "  \n")).join("\n\n");
 }
