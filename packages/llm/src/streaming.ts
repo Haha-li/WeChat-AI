@@ -2,7 +2,7 @@ import OpenAI from "openai";
 import { ChatCompletionStream } from "openai/lib/ChatCompletionStream";
 import { Stream } from "openai/streaming";
 
-export type Progress = (stage: "searching" | "searched" | "writing") => void;
+export type Progress = (stage: "searching" | "searched" | "writing" | "drawing") => void;
 type Raw = Parameters<typeof Stream.fromSSEResponse>[0];
 
 function unsupported(error: unknown): boolean {

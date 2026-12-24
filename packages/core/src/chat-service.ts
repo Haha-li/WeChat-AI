@@ -116,6 +116,7 @@ export interface ChatServiceOptions {
 }
 
 export interface InboundChatRequest {
+  draw?: () => Promise<Buffer>;
   onProgress?: ChatCallOptions["onProgress"];
   botAccountId: string;
   peerId: string;
@@ -138,6 +139,7 @@ export interface ProactiveChatRequest {
 }
 
 export interface InboundChatResult {
+  generatedImage?: Buffer;
   kind: "reply" | "reject" | "skip";
   /** Joined plain text (for reject or single-shot) */
   text?: string;
@@ -504,6 +506,12 @@ export class ChatService {
     ]);
     if (!systemPrompt) {
       return { kind: "reject", text: this.opts.noPersonaReply };
+    }
+
+    if (req.draw) {
+      if (!peer.approved) return { kind: "reject", text: "生图需要先通过私聊审批。" };
+      await touchPeerActivityFrom(this.db, peer);
+      return { kind: "reply", generatedImage: await req.draw() };
     }
 
     const botName = bot?.display_name?.trim() || "助手";

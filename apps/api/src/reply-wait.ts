@@ -6,6 +6,7 @@ export type WaitOptions = Pick<AppConfig,
 
 type Stage = Parameters<NonNullable<ChatCallOptions["onProgress"]>>[0];
 const hints: Record<Stage, string> = {
+  drawing: "正在生成图片，请稍等。",
   searching: "正在联网搜索，稍等一下。",
   searched: "已收到搜索结果，正在整理资料。",
   writing: "正在整理回复，马上发给你。",

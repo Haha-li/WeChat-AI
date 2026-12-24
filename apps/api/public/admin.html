@@ -4619,6 +4619,8 @@
             <label>API 地址<input id="platformUrl" type="url" placeholder="https://api.openai.com/v1" autocomplete="off" /></label>
             <label>API Key<input id="platformKey" type="password" autocomplete="new-password" /></label>
             <label>默认模型<input id="platformName" placeholder="输入模型 ID 或从列表选择" autocomplete="off" /></label>
+            <label>生图模型（留空关闭）<input id="imageModel" list="imageModelList" maxlength="256" placeholder="输入模型 ID 或从列表选择" autocomplete="off" /></label>
+            <datalist id="imageModelList"></datalist>
             <label>思考强度<select id="platformEffort">
               <option value="">默认（由模型决定）</option>
               <option value="low">低 · 快速回复</option>
@@ -4627,6 +4629,7 @@
             </select></label>
             <label>可用模型<select id="platformModels"><option value="">请先获取模型列表</option></select></label>
           </div>
+          <p class="muted" style="margin:10px 0;font-size:12px">生图复用平台地址和密钥，调用 POST /images/generations。填写后，已批准的微信用户可发送「/画图 描述」或「帮我生成一张…图片」，每次一张，可能单独计费。</p>
           <p class="muted" style="margin:10px 0;font-size:12px" id="platformStatus" role="status"></p>
           <div class="row-actions" style="flex-wrap:wrap">
             <button type="button" class="btn btn-ghost btn-sm" data-platform="models">获取模型列表</button>
@@ -6670,9 +6673,11 @@
       $("platformCurrent").textContent = `${data.overridden ? "后台配置" : "环境配置"} · ${data.model}`;
       $("platformUrl").value = data.baseURL;
       $("platformName").value = data.model;
+      $("imageModel").value = data.imageModel || "";
       $("platformEffort").value = data.reasoningEffort || "";
       $("platformKey").value = "";
       $("platformKey").placeholder = data.hasKey ? "••••••••  留空保留当前密钥" : "填写 API Key";
+      $("imageModelList").replaceChildren();
       $("platformModels").replaceChildren(new Option("请先获取模型列表", ""));
       $("platformStatus").textContent = "单独保存，立即应用于平台对话。更换地址需重新填写密钥。测试会发起一次简短对话，可能计费。";
     }
@@ -6682,7 +6687,8 @@
         if (event.target.value) $("platformName").value = event.target.value;
         return;
       }
-      if (["platformName", "platformEffort"].includes(event.target.id)) return;
+      if (["platformName", "platformEffort", "imageModel"].includes(event.target.id)) return;
+      $("imageModelList").replaceChildren();
       $("platformModels").replaceChildren(new Option("请先获取模型列表", ""));
       if (event.target.id === "platformUrl") $("platformKey").value = "";
     };
@@ -6690,6 +6696,7 @@
       if (action === "reset" && !await confirmDialog("恢复环境配置？", "删除平台模型覆盖，恢复服务器环境中的地址、密钥和模型。")) return;
       const body = { action, version: platformVersion };
       if (action !== "reset") Object.assign(body, {
+        imageModel: $("imageModel").value.trim(),
         reasoningEffort: $("platformEffort").value || undefined,
         baseURL: $("platformUrl").value.trim(), apiKey: $("platformKey").value.trim(), model: $("platformName").value.trim(),
       });
@@ -6700,6 +6707,7 @@
       try {
         const data = await api("/api/v1/admin/settings/platform", { method: "POST", body });
         if (action === "models") {
+          $("imageModelList").replaceChildren(...data.models.map((id) => new Option(id, id)));
           $("platformModels").replaceChildren(new Option("请选择模型", ""), ...data.models.map((id) => new Option(id, id)));
           status.textContent = `获取到 ${data.models.length} 个模型。请在「可用模型」中选择，或手动输入。`;
           return;

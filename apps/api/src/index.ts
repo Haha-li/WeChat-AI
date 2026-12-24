@@ -217,6 +217,7 @@ async function main(): Promise<void> {
   });
 
   const worker = new BotWorkerManager({
+    platform,
     db,
     chat,
     stickerSendEnabled: cfg.stickerSendEnabled,

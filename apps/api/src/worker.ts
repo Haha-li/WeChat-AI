@@ -1,3 +1,5 @@
+import { drawPrompt, drawOnce, DrawError } from "./image-generation.js";
+import type { PlatformModel } from "./platform-model.js";
 import { startReplyWait, type WaitOptions } from "./reply-wait.js";
 import { createHash, randomUUID } from "node:crypto";
 import { hostname as osHostname } from "node:os";
@@ -141,6 +143,7 @@ type LocalInboundJob = InboundJob & {
 };
 
 export interface WorkerOptions {
+  platform?: PlatformModel;
   db: Db;
   chat: ChatService;
   peerRatePerMinute?: number;
@@ -2266,7 +2269,22 @@ export class BotWorkerManager {
         hint: (text) => client.sendText({ ...peer, text, timeoutMs: 4000 }),
       });
       if (wait) this.waits.set(job, wait);
+      const platform = this.opts.platform;
+      const prompt = platform?.imageEnabled && !job.mediaRefs?.length ? drawPrompt(job.text.trim()) : null;
       const result = await this.opts.chat.handleInbound({
+        draw: platform && prompt !== null ? async () => {
+          if (!prompt) throw new DrawError("请在 /画图 后填写想生成的画面。");
+          return drawOnce(this.opts.db, job.peerId, async () => {
+            wait?.progress("drawing");
+            try {
+              return await platform.draw(prompt);
+            } catch (err) {
+              const status = err instanceof Error && /^Image HTTP \d{3}$/.test(err.message) ? err.message : "invalid response or timeout";
+              this.opts.log?.(`[draw] ${status}`);
+              throw new DrawError("未能获取图片，请检查生图模型、接口权限或图片大小（最多 5 MB）。");
+            }
+          });
+        } : undefined,
         onProgress: wait?.progress,
         botAccountId: job.botId,
         peerId: job.peerId,
@@ -2278,7 +2296,15 @@ export class BotWorkerManager {
         await wait?.stop();
       });
 
-      if (result.kind === "reject" && result.text) {
+      if (result.generatedImage) {
+        if (this.stopped || this.fenced || this.clients.get(job.botId) !== client) return;
+        try {
+          await client.sendImage({ ...peer, image: result.generatedImage });
+          this.opts.log?.(`[draw] sent ${result.generatedImage.length} bytes`);
+        } catch {
+          throw new DrawError("图片已生成，但微信发送失败，未重复生成。");
+        }
+      } else if (result.kind === "reject" && result.text) {
         await client.sendText({
           toUserId: job.peerId,
           text: result.text,
@@ -2410,7 +2436,7 @@ export class BotWorkerManager {
       try {
         await client.sendText({
           toUserId: job.peerId,
-          text: err instanceof Error && /timeout|timed out|超时/i.test(err.name + " " + err.message)
+          text: err instanceof DrawError ? err.message : err instanceof Error && /timeout|timed out|超时/i.test(err.name + " " + err.message)
             ? "这次请求超时了，请稍后再试。" : "抱歉，我这边刚才出了点问题，请稍后再试。",
           contextToken: job.contextToken,
         });

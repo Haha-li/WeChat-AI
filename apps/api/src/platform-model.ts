@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
-import { lookup } from "node:dns";
-import { Agent } from "node:https";
+import { generateImage, publicAgent } from "./image-generation.js";
 import { z } from "zod";
-import { blockedHostReason, ipReason } from "@wechat-ai/core";
+import { blockedHostReason } from "@wechat-ai/core";
 import { decryptSecret, encryptSecret, K, type Db } from "@wechat-ai/db";
 import { LlmClient } from "@wechat-ai/llm";
 import type { AppConfig } from "./config.js";
@@ -10,6 +9,7 @@ import type { AppConfig } from "./config.js";
 export class ModelInputError extends Error {}
 
 const connection = z.object({
+  imageModel: z.string().trim().max(256).regex(/^[^\x00-\x1f]*$/).optional(),
   reasoningEffort: z.enum(["low", "medium", "high"]).optional(),
   baseURL: z.string().trim().min(1).max(1024),
   model: z.string().trim().max(256).regex(/^[^\x00-\x1f]*$/),
@@ -27,19 +27,6 @@ export function validateEndpoint(raw: string): string {
   return u.href.replace(/\/+$/, "");
 }
 
-// Validate the actual socket destination, not a separate preflight DNS lookup.
-const publicAgent = new Agent({
-  keepAlive: true,
-  autoSelectFamily: false,
-  lookup(host, _options, done) {
-    lookup(host, (err, address, family) => {
-      if (err) return done(err, address, family);
-      if (ipReason(address)) return done(new Error("Non-public address"), "", 0);
-      return done(null, address, family);
-    });
-  },
-});
-
 const compareAndSet = `
 if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
 if ARGV[2] == '' then redis.call('DEL', KEYS[1]) else redis.call('SET', KEYS[1], ARGV[2]) end
@@ -48,6 +35,7 @@ return 1`;
 /** Atomic Redis CAS across nodes. An older in-flight read cannot undo a local save. */
 export class PlatformModel {
   private stored = "";
+  private imageModel = "";
   private effort?: Connection["reasoningEffort"];
   private readonly defaults: Connection;
   readonly client: LlmClient;
@@ -77,7 +65,7 @@ export class PlatformModel {
 
   view() {
     return { baseURL: this.cfg.llmBaseUrl.replace(/\/+$/, ""), model: this.cfg.llmModel,
-      reasoningEffort: this.effort, hasKey: Boolean(this.cfg.llmApiKey), overridden: Boolean(this.stored),
+      imageModel: this.imageModel, reasoningEffort: this.effort, hasKey: Boolean(this.cfg.llmApiKey), overridden: Boolean(this.stored),
       version: createHash("sha256").update(this.stored).digest("hex") };
   }
 
@@ -93,7 +81,18 @@ export class PlatformModel {
     const url = baseURL === this.defaults.baseURL ? baseURL : validateEndpoint(baseURL);
     if (!apiKey && url !== this.view().baseURL) throw new ModelInputError("更换地址必须重新输入密钥");
     if (!apiKey && !this.cfg.llmApiKey) throw new ModelInputError("请填写 API 密钥");
-    return { baseURL: url, apiKey: apiKey || this.cfg.llmApiKey, model, reasoningEffort: result.data.reasoningEffort };
+    const imageModel = result.data.imageModel === undefined ? this.imageModel : result.data.imageModel;
+    return { baseURL: url, apiKey: apiKey || this.cfg.llmApiKey, model, imageModel, reasoningEffort: result.data.reasoningEffort };
+  }
+
+  get imageEnabled(): boolean { return this.imageModel !== ""; }
+
+  /** Snapshot the same platform address/key pair before awaiting a generation. */
+  async draw(prompt: string): Promise<Buffer> {
+    if (!this.imageModel || !this.cfg.llmApiKey) throw new ModelInputError("未配置生图模型或密钥");
+    const baseURL = this.view().baseURL;
+    return generateImage({ baseURL, apiKey: this.cfg.llmApiKey, model: this.imageModel,
+      agent: baseURL === this.defaults.baseURL ? undefined : publicAgent }, prompt);
   }
 
   async probe(input: unknown, list: boolean) {
@@ -134,6 +133,7 @@ export class PlatformModel {
     this.client.usePlatform(next);
     if (vision) this.vision!.usePlatform(vision);
     Object.assign(this.cfg, { llmModel: c.model, llmBaseUrl: c.baseURL, llmApiKey: c.apiKey });
+    this.imageModel = c.imageModel || "";
     this.effort = c.reasoningEffort;
     this.stored = raw;
   }
