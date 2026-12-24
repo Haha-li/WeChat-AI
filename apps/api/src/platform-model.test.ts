@@ -36,6 +36,39 @@ it("lists, tests, switches and restores against a local fake OpenAI endpoint", a
   assert.deepEqual(calls, ["next:Bearer different", "next:Bearer different", "original:Bearer original-secret"]);
 });
 
+it("routes Images API to the deployment-only endpoint with its own key and returns WebP", async t => {
+  const webp = "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA";
+  const calls: unknown[] = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    calls.push([req.url, req.headers.authorization, JSON.parse(body)]);
+    res.end(JSON.stringify({ data: [{ b64_json: webp, kind: "image" }] }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const { db, cfg, stored } = setup();
+  const url = `http://127.0.0.1:${address.port}/v1`;
+  const platform = new PlatformModel(db, cfg, url);
+  const draft = { ...platform.view(), apiKey: "", imageModel: "muse-image-2.0", imageMode: "direct" };
+  await assert.rejects(platform.save(draft), /生图密钥/);
+  await platform.save({ ...draft, imageKey: "muse-secret" });
+  assert.ok(!stored()?.includes("muse-secret"));
+  assert.ok(!JSON.stringify(platform.view()).includes("muse-secret"));
+  assert.equal(cfg.llmModel, "original");
+  assert.equal(cfg.llmApiKey, "original-secret");
+  assert.deepEqual(await platform.draw("cat"), Buffer.from(webp, "base64"));
+  assert.deepEqual(calls, [["/v1/images/generations", "Bearer muse-secret", {
+    model: "muse-image-2.0", prompt: "cat", n: 1, response_format: "b64_json",
+  }]]);
+  const other = new PlatformModel(db, cfg, "http://other:18610/v1");
+  await other.refresh();
+  await assert.rejects(other.draw("cat"), /生图密钥|地址/);
+});
+
 function setup() {
   let stored: string | null = null;
   const db = { redis: {

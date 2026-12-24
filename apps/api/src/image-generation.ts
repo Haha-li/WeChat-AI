@@ -29,7 +29,7 @@ export class DrawError extends Error {}
 export async function drawOnce(db: Db, peer: string, generate: () => Promise<Buffer>): Promise<Buffer> {
   const key = K.imageLock(peer);
   const token = randomUUID();
-  const claimed = await db.redis.set(key, token, "EX", 210, "NX");
+  const claimed = await db.redis.set(key, token, "EX", 270, "NX");
   if (!claimed) {
     const state = await db.redis.get(key);
     if (state === "cooldown") throw new DrawError("上一张图片已生成，生成后的 30 秒内请勿重复提交。");
@@ -130,9 +130,19 @@ function chatImage(raw: Buffer): string {
 
 /** Each request has one deadline covering generation and any signed CDN download. */
 export async function generateImage(cfg: {
-  baseURL: string; apiKey: string; model: string; agent?: Agent;
+  baseURL: string; apiKey: string; model: string; agent?: Agent; imagesApi?: boolean;
 }, prompt: string): Promise<Buffer> {
-  const signal = AbortSignal.timeout(180000);
+  const signal = AbortSignal.timeout(cfg.imagesApi ? 240000 : 180000);
+  if (cfg.imagesApi) {
+    const body = JSON.stringify({ model: cfg.model, prompt, n: 1, response_format: "b64_json" });
+    const url = new URL(`${cfg.baseURL}/images/generations`);
+    const raw = await transfer(url, signal, { body, key: cfg.apiKey, agent: cfg.agent });
+    const data = JSON.parse(raw.toString("utf8"))?.data?.[0]?.b64_json;
+    if (typeof data !== "string" || !data) throw new DrawError("生图服务未返回 data[0].b64_json。");
+    const bytes = decodeImage(data);
+    assertSafeStickerImage(bytes, undefined, { maxBytes });
+    return bytes;
+  }
   const body = JSON.stringify({
     model: cfg.model,
     messages: [{ role: "user", content: `请根据以下描述生成一张图片，直接返回图片：\n${prompt}` }],

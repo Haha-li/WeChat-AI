@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { generateImage, publicAgent } from "./image-generation.js";
+import { drawOnce, generateImage, publicAgent } from "./image-generation.js";
 import { z } from "zod";
 import { blockedHostReason } from "@wechat-ai/core";
 import { decryptSecret, encryptSecret, K, type Db } from "@wechat-ai/db";
@@ -9,6 +9,9 @@ import type { AppConfig } from "./config.js";
 export class ModelInputError extends Error {}
 
 const connection = z.object({
+  imageMode: z.enum(["chat", "images", "direct"]).optional(),
+  imageKey: z.string().trim().max(4096).regex(/^[!-~]*$/).optional(),
+  imageEndpoint: z.string().optional(),
   imageModel: z.string().trim().max(256).regex(/^[^\x00-\x1f]*$/).optional(),
   reasoningEffort: z.enum(["low", "medium", "high"]).optional(),
   baseURL: z.string().trim().min(1).max(1024),
@@ -36,12 +39,23 @@ return 1`;
 export class PlatformModel {
   private stored = "";
   private imageModel = "";
+  private imageMode: NonNullable<Connection["imageMode"]> = "chat";
+  private imageKey = "";
+  private readonly imageEndpoint: string;
   private effort?: Connection["reasoningEffort"];
   private readonly defaults: Connection;
   readonly client: LlmClient;
   readonly vision: LlmClient | null;
 
-  constructor(private db: Db, private cfg: AppConfig) {
+  constructor(private db: Db, private cfg: AppConfig, endpoint = process.env.IMAGE_BASE_URL) {
+    // A private destination can only be authorized by the deployment, never by HTTP input.
+    this.imageEndpoint = (endpoint || "").trim().replace(/\/+$/, "");
+    if (this.imageEndpoint) {
+      const url = new URL(this.imageEndpoint);
+      if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) {
+        throw new ModelInputError("IMAGE_BASE_URL 必须是无凭证、无查询参数的 HTTP(S) 地址");
+      }
+    }
     this.defaults = { baseURL: cfg.llmBaseUrl.replace(/\/+$/, ""), apiKey: cfg.llmApiKey, model: cfg.llmModel };
     this.client = this.makeClient(this.defaults);
     this.vision = cfg.visionEnabled ? this.makeVision(this.defaults) : null;
@@ -65,6 +79,7 @@ export class PlatformModel {
 
   view() {
     return { baseURL: this.cfg.llmBaseUrl.replace(/\/+$/, ""), model: this.cfg.llmModel,
+      imageMode: this.imageMode, imageEndpoint: this.imageEndpoint, hasImageKey: Boolean(this.imageKey),
       imageModel: this.imageModel, reasoningEffort: this.effort, hasKey: Boolean(this.cfg.llmApiKey), overridden: Boolean(this.stored),
       version: createHash("sha256").update(this.stored).digest("hex") };
   }
@@ -82,17 +97,31 @@ export class PlatformModel {
     if (!apiKey && url !== this.view().baseURL) throw new ModelInputError("更换地址必须重新输入密钥");
     if (!apiKey && !this.cfg.llmApiKey) throw new ModelInputError("请填写 API 密钥");
     const imageModel = result.data.imageModel === undefined ? this.imageModel : result.data.imageModel;
-    return { baseURL: url, apiKey: apiKey || this.cfg.llmApiKey, model, imageModel, reasoningEffort: result.data.reasoningEffort };
+    const imageMode = result.data.imageMode || this.imageMode;
+    const imageKey = imageMode === "direct" ? result.data.imageKey || this.imageKey : "";
+    if (imageMode === "direct" && imageModel && (!this.imageEndpoint || !imageKey)) {
+      throw new ModelInputError("请配置 IMAGE_BASE_URL 并填写独立生图密钥");
+    }
+    return { baseURL: url, apiKey: apiKey || this.cfg.llmApiKey, model, imageModel, imageMode,
+      imageKey, imageEndpoint: this.imageEndpoint, reasoningEffort: result.data.reasoningEffort };
   }
 
   get imageEnabled(): boolean { return this.imageModel !== ""; }
 
-  /** Snapshot the same platform address/key pair before awaiting a generation. */
+  /** Snapshot model and credentials together; a concurrent save affects only later calls. */
   async draw(prompt: string): Promise<Buffer> {
-    if (!this.imageModel || !this.cfg.llmApiKey) throw new ModelInputError("未配置生图模型或密钥");
-    const baseURL = this.view().baseURL;
-    return generateImage({ baseURL, apiKey: this.cfg.llmApiKey, model: this.imageModel,
-      agent: baseURL === this.defaults.baseURL ? undefined : publicAgent }, prompt);
+    const direct = this.imageMode === "direct";
+    const baseURL = direct ? this.imageEndpoint : this.view().baseURL;
+    const apiKey = direct ? this.imageKey : this.cfg.llmApiKey;
+    if (!baseURL || !apiKey || !this.imageModel) throw new ModelInputError("请检查生图模型、地址及生图密钥");
+    return generateImage({ baseURL, apiKey, model: this.imageModel, imagesApi: this.imageMode !== "chat",
+      agent: direct || baseURL === this.defaults.baseURL ? undefined : publicAgent }, prompt);
+  }
+
+  async preview(version: unknown, prompt: unknown): Promise<Buffer> {
+    this.checkVersion(version);
+    if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 1000) throw new ModelInputError("请输入 1–1000 字的测试描述");
+    return drawOnce(this.db, "admin-preview", () => this.draw(prompt.trim()));
   }
 
   async probe(input: unknown, list: boolean) {
@@ -134,6 +163,8 @@ export class PlatformModel {
     if (vision) this.vision!.usePlatform(vision);
     Object.assign(this.cfg, { llmModel: c.model, llmBaseUrl: c.baseURL, llmApiKey: c.apiKey });
     this.imageModel = c.imageModel || "";
+    this.imageMode = c.imageMode || "chat";
+    this.imageKey = c.imageEndpoint === this.imageEndpoint && c.imageKey ? c.imageKey : "";
     this.effort = c.reasoningEffort;
     this.stored = raw;
   }

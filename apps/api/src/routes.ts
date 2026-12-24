@@ -190,6 +190,7 @@ import {
 } from "./sticker-store.js";
 import {
   assertSafeStickerImage,
+  sniffImageMime,
   StickerSecurityError,
 } from "./sticker-security.js";
 import {
@@ -208,6 +209,7 @@ import { qrSvg } from "./qrcode.js";
 import { canBootstrapFirstAdmin } from "./auth-bootstrap.js";
 import { resolveClientIp } from "./client-ip.js";
 import { RateLimiter } from "./rate-limit.js";
+import { DrawError } from "./image-generation.js";
 import { ModelInputError, type PlatformModel } from "./platform-model.js";
 import { RuntimeSettingsUnavailableError } from "./runtime-config.js";
 
@@ -3697,14 +3699,18 @@ export async function registerRoutes(
   // ── Runtime config (super-admin-only env overrides, stored in Redis) ──
   // Read included: the payload names every tuning knob and which ones are
   // overridden, and this surface can disable the worker fleet-wide.
-  app.post<{ Body: { action?: string; version?: string } }>(
-    "/api/v1/admin/settings/platform", { bodyLimit: 8192 }, async (req, reply) => {
+  app.post<{ Body: { action?: string; version?: string; prompt?: string } }>(
+    "/api/v1/admin/settings/platform", { bodyLimit: 16384 }, async (req, reply) => {
       const admin = await requireSuperAdmin(req, reply, ctx);
       if (!admin) return;
       const platform = ctx.platform;
       if (!platform) return reply.code(503).send({ error: "平台模型管理未初始化" });
       const action = req.body?.action;
       try {
+        if (action === "preview") {
+          const image = await platform.preview(req.body.version, req.body.prompt);
+          return { mime: sniffImageMime(image), data: image.toString("base64") };
+        }
         if (action === "models" || action === "test") {
           return await platform.probe(req.body, action === "models");
         }
@@ -3715,6 +3721,7 @@ export async function registerRoutes(
         return platform.view();
       } catch (err) {
         if (err instanceof ModelInputError) return reply.code(400).send({ error: err.message });
+        if (action === "preview") return reply.code(502).send({ error: err instanceof DrawError ? err.message : "未获得有效图片，请检查服务地址、网络及图片格式" });
         const status = err instanceof Error && "status" in err && typeof err.status === "number" ? err.status : null;
         const message = action === "models" || action === "test"
           ? "请求模型接口失败，请检查地址、密钥和模型支持情况" : "写入模型配置失败，请刷新确认";
