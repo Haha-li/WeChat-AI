@@ -11,6 +11,7 @@ import {
   isUserInbound,
   isVisionMime,
   mediaKindLabel,
+  sniffMediaMime,
   type InboundMediaRef,
   type WeixinMessage,
 } from "@wechat-ai/ilink";
@@ -2301,7 +2302,10 @@ export class BotWorkerManager {
         try {
           await client.sendImage({ ...peer, image: result.generatedImage });
           this.opts.log?.(`[draw] sent ${result.generatedImage.length} bytes`);
-        } catch {
+        } catch (err) {
+          const detail = err instanceof ILinkError && err.message.startsWith("stage=") ? err.message : "stage=prepare";
+          const image = result.generatedImage;
+          this.opts.log?.(`[draw] delivery failed ${detail} mime=${sniffMediaMime(image)} bytes=${image.length} elapsedMs=${Date.now() - t0}`);
           throw new DrawError("图片已生成，但微信发送失败，未重复生成。");
         }
       } else if (result.kind === "reject" && result.text) {

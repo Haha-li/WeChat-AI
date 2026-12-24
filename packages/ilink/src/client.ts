@@ -54,6 +54,35 @@ export class ILinkError extends Error {
   }
 }
 
+// CDN errors can include signed URLs. Expose only the stage and validated codes.
+async function mediaStep<T>(stage: "getuploadurl" | "cdn" | "sendmessage", task: Promise<T>): Promise<T> {
+  try {
+    const result = await task;
+    if (result && typeof result === "object" && "errcode" in result && Number(result.errcode) !== 0 && result.errcode != null) {
+      throw new ILinkError("media rejected", undefined, Number(result.errcode));
+    }
+    return result;
+  } catch (error) {
+    const e = error instanceof ILinkError ? error : undefined;
+    const codes = [`stage=${stage}`];
+    if (Number.isInteger(e?.ret)) codes.push(`ret=${e?.ret}`);
+    if (Number.isInteger(e?.errcode)) codes.push(`${stage === "cdn" ? "http" : "errcode"}=${e?.errcode}`);
+    if (e && /^HTTP \d{3}$/.test(e.message)) codes.push(e.message);
+    if (error instanceof Error) codes.push(`reason=${mediaReason(error)}`);
+    throw new ILinkError(codes.join(" "), e?.ret, e?.errcode);
+  }
+}
+
+function mediaReason(error: Error): string {
+  if (error.name === "AbortError" || /timed out/.test(error.message)) return "timeout";
+  if (error instanceof SyntaxError) return "invalid_json";
+  if (error.message.startsWith("CDN upload URL missing")) return "missing_upload_url";
+  if (error.message.startsWith("CDN upload response missing")) return "missing_cdn_header";
+  const code = (error.cause as { code?: unknown } | undefined)?.code;
+  if (typeof code === "string" && /^[A-Z_0-9]{2,40}$/.test(code)) return code;
+  return error instanceof ILinkError ? "rejected" : "transport";
+}
+
 export class ILinkClient {
   private baseUrl: string;
   private botToken?: string;
@@ -481,7 +510,7 @@ export class ILinkClient {
     const filekey = randomFileKey();
     const aesKey = randomAesKey();
 
-    const upload = await this.getUploadUrl({
+    const upload = await mediaStep("getuploadurl", this.getUploadUrl({
       filekey,
       mediaType,
       toUserId: params.toUserId,
@@ -489,15 +518,15 @@ export class ILinkClient {
       rawFileMd5,
       fileSize,
       aesKeyHex: aesKey.toString("hex"),
-    });
+    }));
 
-    const downloadEncryptedQueryParam = await this.uploadEncryptedToCdn({
+    const downloadEncryptedQueryParam = await mediaStep("cdn", this.uploadEncryptedToCdn({
       plaintext,
       aesKey,
       filekey,
       uploadFullUrl: upload.upload_full_url,
       uploadParam: upload.upload_param,
-    });
+    }));
 
     return {
       filekey,
@@ -533,7 +562,7 @@ export class ILinkClient {
       params.clientId ??
       `wechat-ai-img-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
-    return this.postJson<SendMessageResponse>("/ilink/bot/sendmessage", {
+    return mediaStep("sendmessage", this.postJson<SendMessageResponse>("/ilink/bot/sendmessage", {
       msg: {
         from_user_id: "",
         to_user_id: params.toUserId,
@@ -556,7 +585,7 @@ export class ILinkClient {
         ],
       },
       base_info: { channel_version: this.channelVersion },
-    });
+    }));
   }
 
   /**

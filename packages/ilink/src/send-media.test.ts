@@ -124,6 +124,29 @@ afterEach(() => {
   restoreFetch?.();
 });
 
+describe("sendImage diagnostics", () => {
+  for (const [stage, index] of ["getuploadurl", "cdn", "sendmessage"].entries()) {
+    it(`identifies ${index} without leaking response secrets or retrying`, async () => {
+      const calls = installFetch();
+      const mock = globalThis.fetch;
+      let count = 0;
+      globalThis.fetch = async (url, init) => {
+        if (count++ !== stage) return mock(url, init);
+        if (index === "cdn") return new Response("secret-url", { status: 403 });
+        return json({ ret: 0, errcode: -14, errmsg: "secret-url" });
+      };
+      await assert.rejects(client().sendImage({ ...peer, image: PNG }), (error: Error) => {
+        assert.match(error.message, new RegExp(index));
+        assert.match(error.message, index === "cdn" ? /403/ : /-14/);
+        assert.doesNotMatch(error.message, /secret-url|ctx-1/);
+        return true;
+      });
+      assert.equal(calls.length, stage);
+      assert.equal(count, stage + 1);
+    });
+  }
+});
+
 describe("sendVoice", () => {
   it("uploads with media_type 4 and emits a voice_item", async () => {
     const calls = installFetch();
