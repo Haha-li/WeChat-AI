@@ -4,8 +4,18 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { K, type Db } from "@wechat-ai/db";
 import type { ILinkClient } from "@wechat-ai/ilink";
-import { VideoJobs } from "./video-jobs.js";
+import { VideoJobs, videoCommand } from "./video-jobs.js";
 import { videoSettings } from "./video-media.js";
+
+it("recognizes direct requests and keeps discussion out of billable routing", () => {
+  for (const text of ["生成一个小猫的视频", "生成一段海边日落的视频", "做一个赛博朋克风格的视频", "帮我生成一个9:16的竖屏视频"]) {
+    assert.match(videoCommand(text), /^\/视频 /);
+  }
+  assert.match(videoCommand("把这张照片生成视频"), /^\/图生视频 /);
+  for (const text of ["生成一个视频封面", "制作一个视频要多少钱", "生成一个视频的提示词", "不要生成视频", "帮我画一张猫的图片"]) {
+    assert.equal(videoCommand(text), text);
+  }
+});
 
 function storage() {
   const values = new Map<string, string>();
@@ -30,6 +40,7 @@ function storage() {
 
 it("rejects invalid controls and defaults to disabled", () => {
   assert.equal(videoSettings.parse({}).enabled, false);
+  assert.equal(videoSettings.parse({ enabled: true }).naturalLanguage, false);
   assert.throws(() => videoSettings.parse({ duration: 100 }));
   assert.throws(() => videoSettings.parse({ ratio: "bad" }));
 });
@@ -97,4 +108,29 @@ it("isolates approved peers, resumes polling, retries delivery without creating 
   assert.ok(!values.get(K.videoJob("bot", "peer"))!.includes("base64"));
   await restarted.tick();
   assert.equal(sent.length, 2);
+  const ask = (text: string) => restarted.handle({ ...input, text });
+  assert.equal(await ask("生成一个小猫的视频"), null);
+  Object.assign(cfg, { naturalLanguage: true });
+  for (const text of ["怎么生成视频？", "帮我写一个视频生成提示词", "分析一下这个视频", "不要生成视频", "帮我生成一个视频脚本", "生成一张视频封面", "能帮我生成视频吗", "生成一个视频的教程", "制作视频需要多久"]) {
+    assert.equal(await ask(text), null, text);
+  }
+  assert.match((await ask("视频生成好了吗？"))!, /已发送/);
+  await ask("把刚才的视频再发给我");
+  assert.equal(sent.length, 3);
+  assert.match((await ask("生成一个60秒的橘猫视频"))!, /4–30/);
+  assert.equal(requests.length, 2);
+  assert.match((await ask("帮我制作一个10秒的橘猫跳舞视频，9：16竖屏"))!, /已提交/);
+  assert.equal(requests[2].duration, 10);
+  assert.equal(requests[2].aspect_ratio, "9:16");
+  assert.equal(cfg.duration, 5);
+  await restarted.tick();
+  assert.match((await ask("让这张图片动起来，竖屏，8秒"))!, /2 分钟/);
+  await restarted.handle({ ...input, text: "", mediaRefs: [{ kind: "image", index: 0 }] });
+  assert.equal(requests[3].duration, 8);
+  assert.equal(requests[3].aspect_ratio, "9:16");
+  assert.ok(requests[3].reference_image);
+  await restarted.tick();
+  assert.match((await ask("生成一个海边日落的视频"))!, /已提交/);
+  assert.equal(requests[4].duration, 5);
+  assert.equal(requests[4].aspect_ratio, "16:9");
 });

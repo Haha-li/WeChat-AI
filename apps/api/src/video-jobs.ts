@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { getContextToken, K, type Db, type Peer } from "@wechat-ai/db";
 import type { ILinkClient, InboundMediaRef } from "@wechat-ai/ilink";
 import { assertSafeStickerImage } from "./sticker-security.js";
-import { createVideo, downloadVideo, videoStatus, type VideoConfig } from "./video-media.js";
+import { createVideo, downloadVideo, videoSettings, videoStatus, type VideoConfig } from "./video-media.js";
 
 type Session = { botId: string; peerId: string };
 type Input = Session & { text: string; mediaRefs?: InboundMediaRef[] };
@@ -16,6 +16,30 @@ type Host = {
   workerId: string;
 };
 const command = /^\/(视频进度|获取视频|图生视频|视频)(?:[\s:：]+([\s\S]*))?$/;
+// Only explicit requests should spend video credits. Leave ordinary questions to chat.
+export function videoCommand(text: string): string {
+  const value = text.replace(/^(?:请|麻烦)?\s*(?:帮我|给我|帮忙)?\s*/, "");
+  if (/^(?:刚才的|我的)?视频(?:生成好了吗|做好了吗|进度(?:怎么样|如何)?|生成到哪了|生成完了吗)[？?。！!]*$/.test(value)) return "/视频进度";
+  if (/^(?:把)?(?:刚才的|上一个|上次的)?视频(?:再发|重发)(?:一次|一遍)?(?:给我)?[。！!]*$/.test(value)) return "/获取视频";
+  if (/不要|不用|别生成|先不|暂不|提示词|教程|脚本|文案|分镜稿|生成器|软件|模型推荐|多少钱|怎么|如何|是否|需要多久|[?？]|吗[。！!]*$/.test(value)) return text;
+  if (/^(?:让(?:这张|这个)?(?:图片|照片|图)动起来|(?:把|将|用)(?:这张|这个)?(?:图片|照片|图)(?:生成|做成|制作成|转成|变成|转换成)(?:一段|一个)?视频)/.test(value)) return `/图生视频 ${value}`;
+  if (!/^(?:生成|制作|做|创建)(?:一段|一个|个|段|短视频|视频|\d+\s*秒)/.test(value)) return text;
+  if (!/视频/.test(value) || /视频(?:的)?(?:封面|图片|海报|标题|字幕|链接|介绍|方案|描述|代码|模板|如何|需要)/.test(value)) return text;
+  return `/视频 ${value}`;
+}
+
+function videoOverrides(prompt: string, cfg: VideoConfig): VideoConfig | string {
+  const seconds = /(-?\d+(?:\.\d+)?)\s*秒/.exec(prompt);
+  const ratio = /(\d+)\s*[:：]\s*(\d+)/.exec(prompt);
+  const orientation = /竖屏/.test(prompt) ? "9:16" : /横屏/.test(prompt) ? "16:9" : cfg.ratio;
+  const result = videoSettings.safeParse({ ...cfg,
+    duration: seconds ? Number(seconds[1]) : cfg.duration,
+    ratio: ratio ? `${ratio[1]}:${ratio[2]}` : orientation,
+  });
+  if (!result.success) return "请使用 4–30 秒的整数时长，画幅支持 16:9、9:16、1:1、4:3、3:4、21:9。未提交任务。";
+  return { ...cfg, ...result.data };
+}
+
 const keyOf = (p: Session) => K.videoJob(p.botId, p.peerId);
 const origin = (cfg: VideoConfig) => createHash("sha256").update(cfg.baseURL).digest("hex");
 const retention = 86400;
@@ -78,7 +102,9 @@ export class VideoJobs {
   /** Commands run after P2P routing and before the ordinary vision/LLM pipeline. */
   async handle(input: Input): Promise<string | null> {
     const key = keyOf(input);
-    const match = command.exec(input.text.trim());
+    const cfg = this.host.config();
+    const text = input.text.trim();
+    const match = command.exec(cfg?.naturalLanguage && !text.startsWith("/") ? videoCommand(text) : text);
     const ref = input.mediaRefs?.find(r => r.kind === "image");
     const waiting = this.references.get(key);
     const followup = ref && !input.text.trim() && waiting && waiting.expires > Date.now();
@@ -87,7 +113,6 @@ export class VideoJobs {
       return null;
     }
     this.references.delete(key);
-    const cfg = this.host.config();
     if (!cfg) return "视频生成未启用，请联系管理员。";
     if (!await this.authorized(input)) return "视频功能仅对已审批的私聊用户开放。";
     const action = match?.[1] || "图生视频";
@@ -98,8 +123,10 @@ export class VideoJobs {
       if (action === "获取视频") return this.retrieve(task, cfg);
       if (task?.state === "pending") return this.status(task);
       if (!prompt || prompt.length > 2000) return `请发送 /${action} 加 1–2000 字画面描述。`;
+      const options = videoOverrides(prompt, cfg);
+      if (typeof options === "string") return options;
       if (action === "图生视频" && !ref) return this.waitForImage(key, prompt);
-      return this.submit(input, cfg, { prompt, ref: action === "图生视频" ? ref : undefined });
+      return this.submit(input, options, { prompt, ref: action === "图生视频" ? ref : undefined });
     });
   }
 

@@ -8,6 +8,7 @@ import { sniffMediaMime } from "@wechat-ai/ilink";
 
 export const videoSettings = z.object({
   enabled: z.boolean().default(false),
+  naturalLanguage: z.boolean().default(false),
   model: z.string().trim().min(1).max(128).regex(/^[\w.-]+$/).default("muse-video-2.0"),
   duration: z.number().int().min(4).max(30).default(5),
   ratio: z.enum(["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]).default("16:9"),

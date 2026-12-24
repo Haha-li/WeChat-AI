@@ -4647,6 +4647,7 @@
               <label>等待上限（1–60 分钟）<input id="videoTimeout" type="number" min="1" max="60" value="15" /></label>
             </div>
             <label class="check-label"><input type="checkbox" id="videoTranscode" checked /> 微信兼容转码（H.264 / AAC）</label>
+            <label class="check-label"><input type="checkbox" id="videoNatural" /> 自然语言触发视频生成（例如“帮我生成一个小猫跳舞的视频”，会消耗额度）</label>
             <label class="check-label"><input type="checkbox" id="videoAutoSend" checked /> 完成后自动发送</label>
             <p class="muted">开启后已审批用户可使用 /视频、/图生视频，可能消耗额度。后台每 10 秒检查任务，发送失败可用 /获取视频 取回。下方「保存平台模型」一起保存。</p>
           </fieldset>
@@ -6705,6 +6706,7 @@
       $("platformUrl").value = data.baseURL;
       $("platformName").value = data.model;
       $("videoEnabled").checked = data.video.enabled;
+      $("videoNatural").checked = Boolean(data.video.naturalLanguage);
       $("videoModel").value = data.video.model;
       $("videoDuration").value = data.video.duration;
       $("videoRatio").value = data.video.ratio;
@@ -6753,7 +6755,7 @@
           enabled: $("videoEnabled").checked, model: $("videoModel").value.trim(),
           duration: Number($("videoDuration").value), ratio: $("videoRatio").value,
           timeoutMinutes: Number($("videoTimeout").value), transcode: $("videoTranscode").checked,
-          autoSend: $("videoAutoSend").checked,
+          autoSend: $("videoAutoSend").checked, naturalLanguage: $("videoNatural").checked,
         },
         imageMode: $("imageMode").value, imageKey: $("imageKey").value.trim(),
         imageModel: $("imageModel").value.trim(),

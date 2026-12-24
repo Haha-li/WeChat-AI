@@ -57,8 +57,9 @@ it("routes Images API to the deployment-only endpoint with its own key and retur
   await assert.rejects(platform.save(draft), /生图密钥/);
   assert.equal(platform.videoConfig(), null);
   await assert.rejects(platform.save({ ...draft, imageMode: "chat", video: { enabled: true } }), /独立直连/);
-  await platform.save({ ...draft, imageKey: "muse-secret", video: { enabled: true, ratio: "9:16" } });
+  await platform.save({ ...draft, imageKey: "muse-secret", video: { enabled: true, naturalLanguage: true, ratio: "9:16" } });
   assert.equal(platform.videoConfig()?.ratio, "9:16");
+  assert.equal(platform.videoConfig()?.naturalLanguage, true);
   assert.equal(platform.videoConfig()?.apiKey, "muse-secret");
   assert.ok(!stored()?.includes("muse-secret"));
   assert.ok(!JSON.stringify(platform.view()).includes("muse-secret"));
