@@ -1,4 +1,4 @@
-import { drawPrompt, drawOnce, DrawError } from "./image-generation.js";
+import { drawPrompt, drawOnce, DrawError, prepareWechatImage } from "./image-generation.js";
 import type { PlatformModel } from "./platform-model.js";
 import { startReplyWait, type WaitOptions } from "./reply-wait.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -2299,12 +2299,13 @@ export class BotWorkerManager {
 
       if (result.generatedImage) {
         if (this.stopped || this.fenced || this.clients.get(job.botId) !== client) return;
+        const image = await prepareWechatImage(result.generatedImage);
+        if (this.stopped || this.fenced || this.clients.get(job.botId) !== client) return;
         try {
-          await client.sendImage({ ...peer, image: result.generatedImage });
-          this.opts.log?.(`[draw] sent ${result.generatedImage.length} bytes`);
+          await client.sendImage({ ...peer, image });
+          this.opts.log?.(`[draw] sent mime=${sniffMediaMime(image)} bytes=${image.length}`);
         } catch (err) {
           const detail = err instanceof ILinkError && err.message.startsWith("stage=") ? err.message : "stage=prepare";
-          const image = result.generatedImage;
           this.opts.log?.(`[draw] delivery failed ${detail} mime=${sniffMediaMime(image)} bytes=${image.length} elapsedMs=${Date.now() - t0}`);
           throw new DrawError("图片已生成，但微信发送失败，未重复生成。");
         }

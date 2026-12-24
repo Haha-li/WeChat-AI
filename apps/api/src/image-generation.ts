@@ -5,7 +5,7 @@ import { lookup } from "node:dns";
 import { blockedHostReason, ipReason } from "@wechat-ai/core";
 import { randomUUID } from "node:crypto";
 import { K, type Db } from "@wechat-ai/db";
-import { assertSafeStickerImage } from "./sticker-security.js";
+import { assertSafeStickerImage, sniffImageMime } from "./sticker-security.js";
 
 // Validate the actual socket destination, not a separate preflight DNS lookup.
 export const publicAgent = new Agent({
@@ -24,6 +24,21 @@ const maxBytes = 5 * 1024 * 1024;
 const encodedLimit = 4 * Math.ceil(maxBytes / 3);
 
 export class DrawError extends Error {}
+
+/** Per-send pipeline; preserve the original bytes for the admin preview. */
+export async function prepareWechatImage(input: Buffer): Promise<Buffer> {
+  if (sniffImageMime(input) !== "image/webp") return input;
+  try {
+    const { default: sharp } = await import("sharp");
+    const jpeg = await sharp(input, { limitInputPixels: 24_000_000 })
+      .autoOrient().flatten({ background: "white" })
+      .jpeg({ quality: 88 }).timeout({ seconds: 15 }).toBuffer();
+    assertSafeStickerImage(jpeg, "image/jpeg", { maxBytes });
+    return jpeg;
+  } catch (cause) {
+    throw new DrawError("图片已生成，但 WebP 转码或校验失败，未重复生成。", { cause });
+  }
+}
 
 /** Cross-node single flight per peer. Only the owner may shorten its lease to cooldown. */
 export async function drawOnce(db: Db, peer: string, generate: () => Promise<Buffer>): Promise<Buffer> {

@@ -3,7 +3,17 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import type { Db } from "@wechat-ai/db";
-import { drawOnce, drawPrompt, generateImage, imageDownloadUrl } from "./image-generation.js";
+import { drawOnce, drawPrompt, generateImage, imageDownloadUrl, prepareWechatImage } from "./image-generation.js";
+import { sniffImageMime } from "./sticker-security.js";
+
+it("converts only generated WebP for delivery, without modifying the preview", async () => {
+  const webp = Buffer.from("UklGRh4AAABXRUJQVlA4TBEAAAAvH8AFEAfQkeJVuoCBiOh/AAA=", "base64");
+  const jpeg = await prepareWechatImage(webp);
+  assert.equal(sniffImageMime(jpeg), "image/jpeg");
+  assert.equal(sniffImageMime(webp), "image/webp");
+  assert.equal(await prepareWechatImage(jpeg), jpeg);
+  await assert.rejects(prepareWechatImage(webp.subarray(0, 13)), /转码/);
+});
 
 it("charges only once for competing messages from the same peer", async () => {
   const locks = new Map<string, string>();
