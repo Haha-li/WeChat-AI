@@ -30,12 +30,20 @@ export async function drawOnce(db: Db, peer: string, generate: () => Promise<Buf
   const key = K.imageLock(peer);
   const token = randomUUID();
   const claimed = await db.redis.set(key, token, "EX", 210, "NX");
-  if (!claimed) throw new DrawError("图片正在生成或冷却中，请稍后再试。");
+  if (!claimed) {
+    const state = await db.redis.get(key);
+    if (state === "cooldown") throw new DrawError("上一张图片已生成，生成后的 30 秒内请勿重复提交。");
+    throw new DrawError("上一条生图请求正在处理，请稍等。");
+  }
+  let success = false;
   try {
-    return await generate();
+    const image = await generate();
+    success = true;
+    return image;
   } finally {
-    await db.redis.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('EXPIRE',KEYS[1],30) end return 0", 1, key, token)
-      .catch(() => console.warn("[draw] cooldown update failed; retaining original lease"));
+    const action = success ? "redis.call('SET', KEYS[1], 'cooldown', 'EX', 30)" : "redis.call('DEL', KEYS[1])";
+    await db.redis.eval(`if redis.call('GET', KEYS[1]) == ARGV[1] then ${action} end`, 1, key, token)
+      .catch(() => console.warn("[draw] lock update failed; retaining original lease"));
   }
 }
 
@@ -59,13 +67,13 @@ export function imageDownloadUrl(raw: string): URL {
 async function readBounded(res: IncomingMessage, limit: number): Promise<Buffer> {
   if (res.statusCode !== 200) {
     res.destroy();
-    throw new Error(`Image HTTP ${res.statusCode}`);
+    throw new DrawError(`${limit === maxBytes ? "图片下载" : "生图接口"}失败（HTTP ${res.statusCode}）。`);
   }
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of res) {
     total += chunk.length;
-    if (total > limit) throw new Error("Image response too large");
+    if (total > limit) throw new DrawError("图片或接口响应过大，图片上限为 5 MiB。");
     chunks.push(chunk);
   }
   return Buffer.concat(chunks, total);
@@ -79,14 +87,15 @@ function transfer(url: URL, signal: AbortSignal, opts: { agent?: Agent; body?: s
     const req = request(url, { method: opts.body ? "POST" : "GET", signal, headers, agent: opts.agent }, res => {
       resolve(readBounded(res, opts.body ? encodedLimit + 65536 : maxBytes));
     });
-    req.on("error", reject);
+    req.on("error", () => reject(new DrawError(`${opts.body ? "生图接口" : "图片下载"}${signal.aborted ? "超时" : "连接失败"}。`)));
     req.end(opts.body);
   });
 }
 
 function decodeImage(data: string): Buffer {
   const raw = data.replace(/^data:image\/(png|jpeg|webp);base64,/i, "");
-  if (raw.length > encodedLimit || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) throw new Error("Invalid image data");
+  if (raw.length > encodedLimit) throw new DrawError("图片超过 5 MiB 上限。");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) throw new DrawError("生图接口返回的图片编码无效。");
   return Buffer.from(raw, "base64");
 }
 
@@ -98,7 +107,8 @@ export async function generateImage(cfg: {
   const body = JSON.stringify({ model: cfg.model, prompt, n: 1 });
   const raw = await transfer(new URL(`${cfg.baseURL}/images/generations`), signal, { body, key: cfg.apiKey, agent: cfg.agent });
   const item = JSON.parse(raw.toString("utf8"))?.data?.[0];
-  const bytes = typeof item?.b64_json === "string"
+  if (!item?.b64_json && !item?.url) throw new DrawError("生图接口未返回图片数据或下载地址。");
+  const bytes = item.b64_json
     ? decodeImage(item.b64_json)
     : await transfer(imageDownloadUrl(item?.url), signal, { agent: publicAgent });
   assertSafeStickerImage(bytes, undefined, { maxBytes });

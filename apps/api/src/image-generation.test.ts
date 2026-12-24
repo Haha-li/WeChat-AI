@@ -6,20 +6,27 @@ import type { Db } from "@wechat-ai/db";
 import { drawOnce, drawPrompt, generateImage, imageDownloadUrl } from "./image-generation.js";
 
 it("charges only once for competing messages from the same peer", async () => {
-  const locks = new Set<string>();
+  const locks = new Map<string, string>();
   const db = { redis: {
     set: async (key: string) => {
       if (locks.has(key)) return null;
-      locks.add(key);
+      locks.set(key, "running");
       return "OK";
     },
-    eval: async () => 1,
+    get: async (key: string) => locks.get(key),
+    eval: async (script: string, _n: number, key: string) => {
+      if (script.includes("'DEL'")) locks.delete(key);
+      else locks.set(key, "cooldown");
+      return 1;
+    },
   } } as unknown as Db;
   let calls = 0;
   const generate = async () => { calls++; return Buffer.from("test"); };
+  await assert.rejects(drawOnce(db, "a", async () => { throw new Error("failed"); }), /failed/);
   const results = await Promise.allSettled([drawOnce(db, "a", generate), drawOnce(db, "a", generate)]);
   assert.deepEqual(results.map(r => r.status), ["fulfilled", "rejected"]);
   assert.equal(calls, 1);
+  await assert.rejects(drawOnce(db, "a", generate), /已生成.*30 秒/);
   await drawOnce(db, "b", generate);
   assert.equal(calls, 2);
 });

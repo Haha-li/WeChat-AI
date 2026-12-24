@@ -2279,9 +2279,9 @@ export class BotWorkerManager {
             try {
               return await platform.draw(prompt);
             } catch (err) {
-              const status = err instanceof Error && /^Image HTTP \d{3}$/.test(err.message) ? err.message : "invalid response or timeout";
-              this.opts.log?.(`[draw] ${status}`);
-              throw new DrawError("未能获取图片，请检查生图模型、接口权限或图片大小（最多 5 MB）。");
+              const message = err instanceof DrawError ? err.message : "生图响应格式异常或图片未通过安全校验。";
+              this.opts.log?.(`[draw] ${message}`);
+              throw new DrawError(message);
             }
           });
         } : undefined,
