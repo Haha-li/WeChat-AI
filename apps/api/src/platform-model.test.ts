@@ -56,8 +56,9 @@ it("routes Images API to the deployment-only endpoint with its own key and retur
   const draft = { ...platform.view(), apiKey: "", imageModel: "muse-image-2.0", imageMode: "direct" };
   await assert.rejects(platform.save(draft), /生图密钥/);
   assert.equal(platform.videoConfig(), null);
+  assert.equal(platform.view().imageNatural, true);
   await assert.rejects(platform.save({ ...draft, imageMode: "chat", video: { enabled: true } }), /独立直连/);
-  await platform.save({ ...draft, imageKey: "muse-secret", video: { enabled: true, naturalLanguage: true, ratio: "9:16" } });
+  await platform.save({ ...draft, imageNatural: false, imageKey: "muse-secret", video: { enabled: true, naturalLanguage: true, ratio: "9:16" } });
   assert.equal(platform.videoConfig()?.ratio, "9:16");
   assert.equal(platform.videoConfig()?.naturalLanguage, true);
   assert.equal(platform.videoConfig()?.apiKey, "muse-secret");
@@ -69,6 +70,11 @@ it("routes Images API to the deployment-only endpoint with its own key and retur
   assert.deepEqual(calls, [["/v1/images/generations", "Bearer muse-secret", {
     model: "muse-image-2.0", prompt: "cat", n: 1, response_format: "b64_json",
   }]]);
+  assert.equal(platform.view().imageNatural, false);
+  for (const [prompt, ratio] of [["横屏星空", "16:9"], ["竖屏小猫", "9:16"], ["正方形头像", "1:1"], ["横屏 4：3 风景", "4:3"]]) {
+    await platform.draw(prompt);
+    assert.equal((calls.at(-1) as [string, string, { aspect_ratio: string }])[2].aspect_ratio, ratio);
+  }
   const other = new PlatformModel(db, cfg, "http://other:18610/v1");
   await other.refresh();
   assert.equal(other.videoConfig(), null);

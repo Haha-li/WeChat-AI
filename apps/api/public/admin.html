@@ -4636,7 +4636,8 @@
             </select></label>
             <label>可用模型<select id="platformModels"><option value="">请先获取模型列表</option></select></label>
           </div>
-          <p class="muted" style="margin:10px 0;font-size:12px">生图直连使用独立地址与密钥，Images API 请求 Base64。填写后，已批准的微信用户可发送「/画图 描述」或「帮我生成一张…图片」，每次一张，可能单独计费。</p>
+          <label class="check-label"><input type="checkbox" id="imageNatural" /> 自然语言触发图片生成（例如“帮我画一张竖屏壁纸”，可能计费）</label>
+          <p class="muted" style="margin:10px 0;font-size:12px">填写生图模型后，已批准用户可用 /画图 描述；/获取图片 可重发本会话最近一张图，不重新生成。图片在当前节点内存中最多保留 30 分钟。</p>
           <fieldset style="margin:16px 0;padding:14px;border:1px solid var(--border);border-radius:12px" id="videoSettings">
             <legend>微信视频生成</legend>
             <label class="check-label"><input type="checkbox" id="videoEnabled" /> 启用视频生成（复用独立直连的 Muse 地址和密钥）</label>
@@ -6719,6 +6720,7 @@
       $("imageKey").placeholder = data.hasImageKey ? "•••••••• 留空保持不变" : "填写生图服务 API Key";
       $("imagePreview").hidden = true;
       syncImageMode();
+      $("imageNatural").checked = data.imageNatural !== false;
       $("imageModel").value = data.imageModel || "";
       $("platformEffort").value = data.reasoningEffort || "";
       $("platformKey").value = "";
@@ -6737,7 +6739,7 @@
         if (event.target.value) $("platformName").value = event.target.value;
         return;
       }
-      if (["platformName", "platformEffort", "imageModel"].includes(event.target.id)) return;
+      if (["platformName", "platformEffort", "imageModel", "imageNatural"].includes(event.target.id)) return;
       $("imageModelList").replaceChildren();
       $("platformModels").replaceChildren(new Option("请先获取模型列表", ""));
       if (event.target.id === "platformUrl") $("platformKey").value = "";
@@ -6758,6 +6760,7 @@
           autoSend: $("videoAutoSend").checked, naturalLanguage: $("videoNatural").checked,
         },
         imageMode: $("imageMode").value, imageKey: $("imageKey").value.trim(),
+        imageNatural: $("imageNatural").checked,
         imageModel: $("imageModel").value.trim(),
         reasoningEffort: $("platformEffort").value || undefined,
         baseURL: $("platformUrl").value.trim(), apiKey: $("platformKey").value.trim(), model: $("platformName").value.trim(),

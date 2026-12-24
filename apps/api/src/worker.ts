@@ -1,5 +1,5 @@
 import { VideoJobs } from "./video-jobs.js";
-import { drawPrompt, drawOnce, DrawError, prepareWechatImage } from "./image-generation.js";
+import { drawPrompt, drawOnce, DrawError, prepareWechatImage, RecentImages, resendImage } from "./image-generation.js";
 import type { PlatformModel } from "./platform-model.js";
 import { startReplyWait, type WaitOptions } from "./reply-wait.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -312,6 +312,7 @@ export class BotWorkerManager {
   private replyWorkers: Promise<void>[] = [];
   private clients = new Map<string, ILinkClient>();
   private readonly videos: VideoJobs;
+  private readonly recentImages = new RecentImages();
   /** True once start() has begun (even while first reconcile is in flight). */
   private runtimeActive = false;
   private startError: string | null = null;
@@ -2293,9 +2294,13 @@ export class BotWorkerManager {
       });
       if (wait) this.waits.set(job, wait);
       const platform = this.opts.platform;
-      const prompt = platform?.imageEnabled && !job.mediaRefs?.length ? drawPrompt(job.text.trim()) : null;
+      const text = job.text.trim();
+      const imageKey = JSON.stringify([job.botId, job.peerId]);
+      const enabled = platform?.imageEnabled && !job.mediaRefs?.length;
+      const replay = enabled && resendImage(text, platform.imageNatural);
+      const prompt = enabled && !replay ? drawPrompt(text, platform.imageNatural) : null;
       const result = await this.opts.chat.handleInbound({
-        draw: platform && prompt !== null ? async () => {
+        draw: replay ? async () => this.recentImages.get(imageKey) : platform && prompt !== null ? async () => {
           if (!prompt) throw new DrawError("请在 /画图 后填写想生成的画面。");
           return drawOnce(this.opts.db, job.peerId, async () => {
             wait?.progress("drawing");
@@ -2322,6 +2327,7 @@ export class BotWorkerManager {
       if (result.generatedImage) {
         if (this.stopped || this.fenced || this.clients.get(job.botId) !== client) return;
         const image = await prepareWechatImage(result.generatedImage);
+        if (!replay) this.recentImages.put(imageKey, image);
         if (this.stopped || this.fenced || this.clients.get(job.botId) !== client) return;
         try {
           await client.sendImage({ ...peer, image });
@@ -2329,7 +2335,7 @@ export class BotWorkerManager {
         } catch (err) {
           const detail = err instanceof ILinkError && err.message.startsWith("stage=") ? err.message : "stage=prepare";
           this.opts.log?.(`[draw] delivery failed ${detail} mime=${sniffMediaMime(image)} bytes=${image.length} elapsedMs=${Date.now() - t0}`);
-          throw new DrawError("图片已生成，但微信发送失败，未重复生成。");
+          throw new DrawError("微信发送失败，请发 /获取图片 重试，不会重新生成。");
         }
       } else if (result.kind === "reject" && result.text) {
         await client.sendText({

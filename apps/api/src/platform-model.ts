@@ -11,6 +11,7 @@ export class ModelInputError extends Error {}
 
 const connection = z.object({
   video: videoSettings.optional(),
+  imageNatural: z.boolean().optional(),
   imageMode: z.enum(["chat", "images", "direct"]).optional(),
   imageKey: z.string().trim().max(4096).regex(/^[!-~]*$/).optional(),
   imageEndpoint: z.string().optional(),
@@ -42,6 +43,8 @@ export class PlatformModel {
   private stored = "";
   private video = videoSettings.parse({});
   private imageModel = "";
+  private natural = true;
+  get imageNatural(): boolean { return this.natural; }
   private imageMode: NonNullable<Connection["imageMode"]> = "chat";
   private imageKey = "";
   private readonly imageEndpoint: string;
@@ -83,7 +86,7 @@ export class PlatformModel {
   view() {
     return { baseURL: this.cfg.llmBaseUrl.replace(/\/+$/, ""), model: this.cfg.llmModel,
       video: { ...this.video },
-      imageMode: this.imageMode, imageEndpoint: this.imageEndpoint, hasImageKey: Boolean(this.imageKey),
+      imageNatural: this.natural, imageMode: this.imageMode, imageEndpoint: this.imageEndpoint, hasImageKey: Boolean(this.imageKey),
       imageModel: this.imageModel, reasoningEffort: this.effort, hasKey: Boolean(this.cfg.llmApiKey), overridden: Boolean(this.stored),
       version: createHash("sha256").update(this.stored).digest("hex") };
   }
@@ -111,6 +114,7 @@ export class PlatformModel {
       throw new ModelInputError("请配置 IMAGE_BASE_URL 并填写独立生图密钥");
     }
     return { baseURL: url, apiKey: apiKey || this.cfg.llmApiKey, model, imageModel, imageMode,
+      imageNatural: result.data.imageNatural ?? this.natural,
       video, imageKey, imageEndpoint: this.imageEndpoint, reasoningEffort: result.data.reasoningEffort };
   }
 
@@ -127,7 +131,7 @@ export class PlatformModel {
     const baseURL = direct ? this.imageEndpoint : this.view().baseURL;
     const apiKey = direct ? this.imageKey : this.cfg.llmApiKey;
     if (!baseURL || !apiKey || !this.imageModel) throw new ModelInputError("请检查生图模型、地址及生图密钥");
-    return generateImage({ baseURL, apiKey, model: this.imageModel, imagesApi: this.imageMode !== "chat",
+    return generateImage({ baseURL, apiKey, model: this.imageModel, muse: direct, imagesApi: this.imageMode !== "chat",
       agent: direct || baseURL === this.defaults.baseURL ? undefined : publicAgent }, prompt);
   }
 
@@ -176,6 +180,7 @@ export class PlatformModel {
     if (vision) this.vision!.usePlatform(vision);
     Object.assign(this.cfg, { llmModel: c.model, llmBaseUrl: c.baseURL, llmApiKey: c.apiKey });
     this.video = c.video || videoSettings.parse({});
+    this.natural = c.imageNatural !== false;
     this.imageModel = c.imageModel || "";
     this.imageMode = c.imageMode || "chat";
     this.imageKey = c.imageEndpoint === this.imageEndpoint && c.imageKey ? c.imageKey : "";

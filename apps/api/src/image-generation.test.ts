@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import type { Db } from "@wechat-ai/db";
-import { drawOnce, drawPrompt, generateImage, imageDownloadUrl, prepareWechatImage } from "./image-generation.js";
+import { drawOnce, drawPrompt, generateImage, imageDownloadUrl, prepareWechatImage, RecentImages, resendImage } from "./image-generation.js";
 import { sniffImageMime } from "./sticker-security.js";
 
 it("converts only generated WebP for delivery, without modifying the preview", async () => {
@@ -39,6 +39,31 @@ it("charges only once for competing messages from the same peer", async () => {
   await assert.rejects(drawOnce(db, "a", generate), /已生成.*30 秒/);
   await drawOnce(db, "b", generate);
   assert.equal(calls, 2);
+});
+
+it("resends only the latest picture to its own session until expiry", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const cache = new RecentImages();
+  cache.put("bot:a", Buffer.from("one"));
+  cache.put("bot:a", Buffer.from("two"));
+  assert.equal(cache.get("bot:a").toString(), "two");
+  assert.throws(() => cache.get("bot:b"), /未重新生成/);
+  assert.equal(resendImage("把刚才的图片再发给我", true), true);
+  assert.equal(resendImage("把刚才的图片再发给我", false), false);
+  assert.equal(resendImage("/获取图片", false), true);
+  t.mock.timers.tick(1800000);
+  assert.throws(() => cache.get("bot:a"), /未重新生成/);
+});
+
+it("routes image requests separately from videos and chat", () => {
+  for (const text of ["给我来张猫咪壁纸", "帮我做一个微信头像", "请帮我画一张16:9的星空壁纸", "画一幅水墨画", "来一张猫咪的图"]) {
+    assert.ok(drawPrompt(text), text);
+    assert.equal(drawPrompt(text, false), null);
+  }
+  for (const text of ["帮我生成一个图片动起来的视频", "让这张图片动起来", "不要生成图片", "帮我制作一张图片的教程", "生成一张图片需要多少钱", "生成一张图片可以吗", "帮我生成一张照片的提示词"]) {
+    assert.equal(drawPrompt(text), null, text);
+  }
+  assert.equal(drawPrompt("/画图 橘猫", false), "橘猫");
 });
 
 it("only recognizes explicit drawing requests", () => {
