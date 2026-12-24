@@ -1,4 +1,5 @@
 import { VideoJobs } from "./video-jobs.js";
+import { wechatHelp } from "./wechat-help.js";
 import { drawPrompt, drawOnce, DrawError, prepareWechatImage, RecentImages, resendImage } from "./image-generation.js";
 import type { PlatformModel } from "./platform-model.js";
 import { startReplyWait, type WaitOptions } from "./reply-wait.js";
@@ -2178,6 +2179,14 @@ export class BotWorkerManager {
       } catch {
         this.jobsFailed++;
       }
+      return;
+    }
+
+    // Help is local even during a relay: never forward it to the other peer.
+    const help = wechatHelp(job.text, this.opts.platform, this.p2pEnabled);
+    if (help) {
+      await client.sendText({ toUserId: job.peerId, contextToken: job.contextToken, text: help });
+      this.jobsProcessed++;
       return;
     }
 
