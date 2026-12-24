@@ -118,6 +118,8 @@ export const K = {
    * long-poll batch from spawning a second LLM generation.
    */
   inboundSeen: (dedupKey: string) => `wa:inbound:seen:${dedupKey}`,
+  videoDue: "wa:videos:due",
+  videoJob: (bot: string, peer: string) => `wa:videos:job:${bot}:${peer}`,
   imageLock: (peer: string) => `wa:draw:${peer}`,
   /** Pub/Sub channel — workers re-run claim on "wake" */
   workerWake: "wa:worker:wake",

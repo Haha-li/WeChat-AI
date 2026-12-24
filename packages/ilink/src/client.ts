@@ -588,15 +588,7 @@ export class ILinkClient {
     }));
   }
 
-  /**
-   * Upload bytes and send them as a non-image media message.
-   *
-   * `sendImage` is the verified reference shape for this envelope. Only `image`
-   * (item type 2) has been exercised against the live server; `voice` (item
-   * type 3) is confirmed on the *inbound* path only, and video/file item types
-   * are inferred — hence `itemType` / `itemField` are explicit parameters so ops
-   * can correct them without a code change once real captures exist.
-   */
+  /** Upload bytes and send them as a non-image media message. */
   async sendMedia(params: {
     toUserId: string;
     contextToken: string;
@@ -633,7 +625,7 @@ export class ILinkClient {
         .toString(36)
         .slice(2, 10)}`;
 
-    return this.postJson<SendMessageResponse>("/ilink/bot/sendmessage", {
+    return mediaStep("sendmessage", this.postJson<SendMessageResponse>("/ilink/bot/sendmessage", {
       msg: {
         from_user_id: "",
         to_user_id: params.toUserId,
@@ -650,14 +642,14 @@ export class ILinkClient {
                 aes_key: encodeAesKeyField(uploaded.aesKey),
                 encrypt_type: 1,
               },
-              mid_size: uploaded.cipherSize,
+              [params.itemField === "video_item" ? "video_size" : "mid_size"]: uploaded.cipherSize,
               ...(params.itemExtra ?? {}),
             },
           },
         ],
       },
       base_info: { channel_version: this.channelVersion },
-    });
+    }));
   }
 
   /**
@@ -691,7 +683,7 @@ export class ILinkClient {
     });
   }
 
-  /** Send a video. Item type 4 is inferred — override `itemType` if captures differ. */
+  /** Send a video. */
   async sendVideo(params: {
     toUserId: string;
     contextToken: string;
@@ -716,7 +708,7 @@ export class ILinkClient {
     });
   }
 
-  /** Send a file. Item type 5 is inferred — override `itemType` if captures differ. */
+  /** Send a file. */
   async sendFile(params: {
     toUserId: string;
     contextToken: string;

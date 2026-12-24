@@ -205,7 +205,7 @@ describe("sendVoice", () => {
 });
 
 describe("sendVideo / sendFile", () => {
-  it("sendVideo uses media_type 2 and the inferred video item type", async () => {
+  it("sendVideo uses upload type 2 and the verified video envelope", async () => {
     const calls = installFetch();
     await client().sendVideo({ ...peer, video: Buffer.from("vid"), durationMs: 9 });
     assert.equal(
@@ -213,8 +213,10 @@ describe("sendVideo / sendFile", () => {
       2,
     );
     const item = sentItem(calls);
-    assert.equal(item.type, ITEM_TYPE.video);
-    assert.ok(item.video_item);
+    assert.equal(item.type, 5);
+    const video = item.video_item as Record<string, unknown>;
+    assert.equal(video.video_size, 16);
+    assert.ok(!("mid_size" in video));
   });
 
   it("sendFile uses media_type 3 and carries the file name", async () => {
@@ -228,6 +230,7 @@ describe("sendVideo / sendFile", () => {
       calls.find((c) => c.path.endsWith("/getuploadurl"))!.body!.media_type,
       3,
     );
+    assert.equal(sentItem(calls).type, 4);
     const file = sentItem(calls).file_item as Record<string, unknown>;
     assert.equal(file.file_name, "notes.txt");
     assert.equal(file.file_size, 5);
@@ -246,9 +249,9 @@ describe("sendVideo / sendFile", () => {
     await client().sendVideo({
       ...peer,
       video: Buffer.from("vid"),
-      itemType: 5,
+      itemType: 4,
     });
-    assert.equal(sentItem(calls).type, 5);
+    assert.equal(sentItem(calls).type, 4);
   });
 });
 

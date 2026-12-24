@@ -4637,6 +4637,19 @@
             <label>可用模型<select id="platformModels"><option value="">请先获取模型列表</option></select></label>
           </div>
           <p class="muted" style="margin:10px 0;font-size:12px">生图直连使用独立地址与密钥，Images API 请求 Base64。填写后，已批准的微信用户可发送「/画图 描述」或「帮我生成一张…图片」，每次一张，可能单独计费。</p>
+          <fieldset style="margin:16px 0;padding:14px;border:1px solid var(--border);border-radius:12px" id="videoSettings">
+            <legend>微信视频生成</legend>
+            <label class="check-label"><input type="checkbox" id="videoEnabled" /> 启用视频生成（复用独立直连的 Muse 地址和密钥）</label>
+            <div class="form-grid" style="margin:12px 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))">
+              <label>视频模型<input id="videoModel" maxlength="128" value="muse-video-2.0" /></label>
+              <label>时长（4–30 秒）<input id="videoDuration" type="number" min="4" max="30" value="5" /></label>
+              <label>画幅<select id="videoRatio"><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option><option>21:9</option></select></label>
+              <label>等待上限（1–60 分钟）<input id="videoTimeout" type="number" min="1" max="60" value="15" /></label>
+            </div>
+            <label class="check-label"><input type="checkbox" id="videoTranscode" checked /> 微信兼容转码（H.264 / AAC）</label>
+            <label class="check-label"><input type="checkbox" id="videoAutoSend" checked /> 完成后自动发送</label>
+            <p class="muted">开启后已审批用户可使用 /视频、/图生视频，可能消耗额度。后台每 10 秒检查任务，发送失败可用 /获取视频 取回。下方「保存平台模型」一起保存。</p>
+          </fieldset>
           <p class="muted" style="margin:10px 0;font-size:12px" id="platformStatus" role="status"></p>
           <div class="row-actions" style="flex-wrap:wrap">
             <button type="button" class="btn btn-ghost btn-sm" data-platform="models">获取模型列表</button>
@@ -6691,6 +6704,13 @@
       $("platformCurrent").textContent = `${data.overridden ? "后台配置" : "环境配置"} · ${data.model}`;
       $("platformUrl").value = data.baseURL;
       $("platformName").value = data.model;
+      $("videoEnabled").checked = data.video.enabled;
+      $("videoModel").value = data.video.model;
+      $("videoDuration").value = data.video.duration;
+      $("videoRatio").value = data.video.ratio;
+      $("videoTimeout").value = data.video.timeoutMinutes;
+      $("videoTranscode").checked = data.video.transcode;
+      $("videoAutoSend").checked = data.video.autoSend;
       $("imageMode").value = data.imageMode || "chat";
       $("imageEndpoint").value = data.imageEndpoint || "请先设置 IMAGE_BASE_URL";
       $("imageKey").value = "";
@@ -6708,6 +6728,7 @@
     modelPanel.oninput = (event) => {
       if (event.target.id === "imageTestPrompt") return;
       platformDirty = true;
+      if (event.target.closest("#videoSettings")) return;
       if (event.target.id === "imageMode") return syncImageMode();
       if (event.target.id === "imageKey") return;
       if (event.target.id === "platformModels") {
@@ -6728,6 +6749,12 @@
         if (!body.prompt) throw new Error("请输入测试描述");
         $("imagePreview").hidden = true;
       } else if (action !== "reset") Object.assign(body, {
+        video: {
+          enabled: $("videoEnabled").checked, model: $("videoModel").value.trim(),
+          duration: Number($("videoDuration").value), ratio: $("videoRatio").value,
+          timeoutMinutes: Number($("videoTimeout").value), transcode: $("videoTranscode").checked,
+          autoSend: $("videoAutoSend").checked,
+        },
         imageMode: $("imageMode").value, imageKey: $("imageKey").value.trim(),
         imageModel: $("imageModel").value.trim(),
         reasoningEffort: $("platformEffort").value || undefined,

@@ -1,3 +1,4 @@
+import { VideoJobs } from "./video-jobs.js";
 import { drawPrompt, drawOnce, DrawError, prepareWechatImage } from "./image-generation.js";
 import type { PlatformModel } from "./platform-model.js";
 import { startReplyWait, type WaitOptions } from "./reply-wait.js";
@@ -310,6 +311,7 @@ export class BotWorkerManager {
   private leaseTimer: ReturnType<typeof setInterval> | null = null;
   private replyWorkers: Promise<void>[] = [];
   private clients = new Map<string, ILinkClient>();
+  private readonly videos: VideoJobs;
   /** True once start() has begun (even while first reconcile is in flight). */
   private runtimeActive = false;
   private startError: string | null = null;
@@ -347,6 +349,11 @@ export class BotWorkerManager {
     this.workerId =
       process.env.WORKER_ID?.trim() ||
       `w_${osHostname().slice(0, 24)}_${process.pid}_${randomUUID().slice(0, 8)}`;
+    this.videos = new VideoJobs(opts.db, {
+      workerId: this.workerId,
+      config: () => opts.platform?.videoConfig() ?? null,
+      client: id => this.stopped || this.fenced ? undefined : this.clients.get(id),
+    });
     this.maxBots = Math.max(1, opts.maxBotsPerWorker ?? 500);
     this.leaseTtlSec = Math.max(15, opts.leaseTtlSec ?? 45);
     this.leaseRenewSec = Math.max(5, opts.leaseRenewSec ?? 15);
@@ -675,6 +682,7 @@ export class BotWorkerManager {
 
     this.startProactiveScheduler();
     this.startBroadcastRunner();
+    this.videos.start();
     this.startWakeSubscriber();
 
     this.opts.log?.(
@@ -981,6 +989,7 @@ export class BotWorkerManager {
    */
   stop(): void {
     this.stopped = true;
+    this.videos.stop();
     this.cancelWaits();
     this.runtimeActive = false;
     this.proactive?.stop();
@@ -1573,6 +1582,7 @@ export class BotWorkerManager {
         beforeRestart: async () => {
           // Drain fleet membership so peers pick up bots quickly
           this.stopped = true;
+          this.videos.stop();
           this.cancelWaits();
           this.runtimeActive = false;
           try {
@@ -2230,6 +2240,18 @@ export class BotWorkerManager {
         );
         // Fall through to roleplay rather than hard-fail chat
       }
+    }
+
+    const videoReply = await this.videos.handle(job).catch((err: unknown) => {
+      this.jobsFailed++;
+      const status = err instanceof Error && /^Muse HTTP \d{3}$/.test(err.message) ? err.message : "任务状态未确认";
+      this.opts.log?.(`[video] ${status}`);
+      return `视频请求未完成（${status}），请先用 /视频进度 查询，避免重复提交。`;
+    });
+    if (videoReply !== null) {
+      if (videoReply) await client.sendText({ toUserId: job.peerId, contextToken: job.contextToken, text: videoReply });
+      this.jobsProcessed++;
+      return;
     }
 
     // Fetch + decrypt attachments here rather than in the poll loop: the long

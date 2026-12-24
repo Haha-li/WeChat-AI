@@ -55,7 +55,11 @@ it("routes Images API to the deployment-only endpoint with its own key and retur
   const platform = new PlatformModel(db, cfg, url);
   const draft = { ...platform.view(), apiKey: "", imageModel: "muse-image-2.0", imageMode: "direct" };
   await assert.rejects(platform.save(draft), /生图密钥/);
-  await platform.save({ ...draft, imageKey: "muse-secret" });
+  assert.equal(platform.videoConfig(), null);
+  await assert.rejects(platform.save({ ...draft, imageMode: "chat", video: { enabled: true } }), /独立直连/);
+  await platform.save({ ...draft, imageKey: "muse-secret", video: { enabled: true, ratio: "9:16" } });
+  assert.equal(platform.videoConfig()?.ratio, "9:16");
+  assert.equal(platform.videoConfig()?.apiKey, "muse-secret");
   assert.ok(!stored()?.includes("muse-secret"));
   assert.ok(!JSON.stringify(platform.view()).includes("muse-secret"));
   assert.equal(cfg.llmModel, "original");
@@ -66,6 +70,7 @@ it("routes Images API to the deployment-only endpoint with its own key and retur
   }]]);
   const other = new PlatformModel(db, cfg, "http://other:18610/v1");
   await other.refresh();
+  assert.equal(other.videoConfig(), null);
   await assert.rejects(other.draw("cat"), /生图密钥|地址/);
 });
 

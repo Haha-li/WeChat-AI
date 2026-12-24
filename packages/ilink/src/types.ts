@@ -1,22 +1,13 @@
 /** iLink Bot message item types (community reverse-engineering + plugin behavior). */
 export type WeixinItemType = 1 | 2 | 3 | 4 | 5;
 
-/**
- * Message item type numbers.
- *
- * 1 (text) and 2 (image) are confirmed — both are constructed on the outbound
- * path against the live server. 3 (voice) is confirmed inbound only: getupdates
- * delivers voice as `{ type: 3, voice_item: {...} }` (see extractText and
- * extract-text.test.ts). 4 and 5 are **inferred** and have never been observed;
- * `ITEM_TYPE.video` / `ITEM_TYPE.file` are the send-side guess and can be
- * overridden per call (see ILinkClient.sendMedia).
- */
+/** Message item IDs differ from the upload media IDs below. */
 export const ITEM_TYPE = {
   text: 1,
   image: 2,
   voice: 3,
-  video: 4,
-  file: 5,
+  video: 5,
+  file: 4,
 } as const satisfies Record<string, WeixinItemType>;
 
 /** getuploadurl media_type */
@@ -71,6 +62,7 @@ export interface VoiceItem {
 }
 
 export interface VideoItem {
+  video_size?: number;
   media?: CDNMedia;
   aeskey?: string;
   url?: string;

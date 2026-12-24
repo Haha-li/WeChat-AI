@@ -103,7 +103,7 @@ function readMedia(
     // and some payloads only carry that one.
     aesKey: media?.aes_key ?? item.aeskey,
     fullUrl: media?.full_url ?? item.url,
-    cipherSize: item.mid_size,
+    cipherSize: "video_size" in item ? item.video_size : item.mid_size,
   };
 }
 
@@ -159,7 +159,7 @@ const KIND_BY_ITEM_TYPE = new Map<number, MediaKind>([
  * Every downloadable attachment on an inbound message, in item order.
  *
  * The kind the item type claims is tried first, then the remaining kinds. Item
- * types 4/5 are inferred, so a mis-numbered item that clearly carries a media
+ * types can vary across clients, so a mis-numbered item that clearly carries a media
  * sub-object must not be dropped on the type number alone. Each kind reads a
  * distinct `*_item` field, so probing cannot mislabel a well-formed item.
  */

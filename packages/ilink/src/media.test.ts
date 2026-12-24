@@ -154,7 +154,7 @@ describe("extractMediaRefs", () => {
   });
 
   it("probes sub-objects when the item type number is unexpected", () => {
-    // Item types 4/5 are inferred; a mis-numbered item that plainly carries a
+    // Older clients swapped types 4/5; a mis-numbered item that plainly carries a
     // file_item must still be picked up rather than dropped on the number.
     const msg: WeixinMessage = {
       item_list: [

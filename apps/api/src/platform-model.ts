@@ -1,3 +1,4 @@
+import { videoSettings, type VideoConfig } from "./video-media.js";
 import { createHash } from "node:crypto";
 import { drawOnce, generateImage, publicAgent } from "./image-generation.js";
 import { z } from "zod";
@@ -9,6 +10,7 @@ import type { AppConfig } from "./config.js";
 export class ModelInputError extends Error {}
 
 const connection = z.object({
+  video: videoSettings.optional(),
   imageMode: z.enum(["chat", "images", "direct"]).optional(),
   imageKey: z.string().trim().max(4096).regex(/^[!-~]*$/).optional(),
   imageEndpoint: z.string().optional(),
@@ -38,6 +40,7 @@ return 1`;
 /** Atomic Redis CAS across nodes. An older in-flight read cannot undo a local save. */
 export class PlatformModel {
   private stored = "";
+  private video = videoSettings.parse({});
   private imageModel = "";
   private imageMode: NonNullable<Connection["imageMode"]> = "chat";
   private imageKey = "";
@@ -79,6 +82,7 @@ export class PlatformModel {
 
   view() {
     return { baseURL: this.cfg.llmBaseUrl.replace(/\/+$/, ""), model: this.cfg.llmModel,
+      video: { ...this.video },
       imageMode: this.imageMode, imageEndpoint: this.imageEndpoint, hasImageKey: Boolean(this.imageKey),
       imageModel: this.imageModel, reasoningEffort: this.effort, hasKey: Boolean(this.cfg.llmApiKey), overridden: Boolean(this.stored),
       version: createHash("sha256").update(this.stored).digest("hex") };
@@ -99,11 +103,20 @@ export class PlatformModel {
     const imageModel = result.data.imageModel === undefined ? this.imageModel : result.data.imageModel;
     const imageMode = result.data.imageMode || this.imageMode;
     const imageKey = imageMode === "direct" ? result.data.imageKey || this.imageKey : "";
+    const video = result.data.video || this.video;
+    if (video.enabled && (imageMode !== "direct" || !this.imageEndpoint || !imageKey)) {
+      throw new ModelInputError("视频需要选择独立直连并配置 Muse 地址与密钥");
+    }
     if (imageMode === "direct" && imageModel && (!this.imageEndpoint || !imageKey)) {
       throw new ModelInputError("请配置 IMAGE_BASE_URL 并填写独立生图密钥");
     }
     return { baseURL: url, apiKey: apiKey || this.cfg.llmApiKey, model, imageModel, imageMode,
-      imageKey, imageEndpoint: this.imageEndpoint, reasoningEffort: result.data.reasoningEffort };
+      video, imageKey, imageEndpoint: this.imageEndpoint, reasoningEffort: result.data.reasoningEffort };
+  }
+
+  videoConfig(): VideoConfig | null {
+    if (!this.video.enabled || !this.imageKey || this.imageMode !== "direct") return null;
+    return { ...this.video, baseURL: this.imageEndpoint, apiKey: this.imageKey };
   }
 
   get imageEnabled(): boolean { return this.imageModel !== ""; }
@@ -162,6 +175,7 @@ export class PlatformModel {
     this.client.usePlatform(next);
     if (vision) this.vision!.usePlatform(vision);
     Object.assign(this.cfg, { llmModel: c.model, llmBaseUrl: c.baseURL, llmApiKey: c.apiKey });
+    this.video = c.video || videoSettings.parse({});
     this.imageModel = c.imageModel || "";
     this.imageMode = c.imageMode || "chat";
     this.imageKey = c.imageEndpoint === this.imageEndpoint && c.imageKey ? c.imageKey : "";
